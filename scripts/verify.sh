@@ -24,7 +24,7 @@ codesign --verify --verbose=2 "$DYLIB"
 echo "== objc classes =="
 NM_OUT="$(nm "$DYLIB")"
 for cls in WXWallpaperGalleryViewController WXWallpaperPreviewViewController WXWallpaperBackgroundView WXOptionButton WXWallpaperPageView WXWallpaperConfig WXWallpaperItem WXColorPickerViewController; do
-  if ! printf '%s' "$NM_OUT" | grep -qF "_OBJC_CLASS_\$$cls"; then
+  if ! printf '%s' "$NM_OUT" | grep -qF "_OBJC_CLASS_\$_$cls"; then
     echo "missing ObjC class: $cls" >&2
     exit 1
   fi
