@@ -139,6 +139,20 @@ static void WXRemoveTimeLabel(UIView *cellView) {
     [label removeFromSuperview];
 }
 
+static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView, id bubble, double timestamp) {
+    if (WXMessageBubbleDebugLogCount >= 10) {
+        return;
+    }
+    WXMessageBubbleDebugLogCount++;
+    WXLog(@"气泡标签跳过: reason=%@ cell=%@ vm=%@ cellView=%@ bubble=%@ time=%.0f",
+          reason,
+          NSStringFromClass([cell class]),
+          viewModel != nil ? NSStringFromClass([viewModel class]) : @"nil",
+          cellView != nil ? NSStringFromClass([cellView class]) : @"nil",
+          bubble != nil ? NSStringFromClass([bubble class]) : @"nil",
+          timestamp);
+}
+
 #pragma mark - Label update
 
 static void WXUpdateTimeLabelForCell(id cell) {
@@ -164,6 +178,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
         }
     }
     if (viewModel == nil) {
+        WXLogBubbleSkip(cell, @"no viewModel", nil, nil, nil, 0);
         return;
     }
 
@@ -172,6 +187,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
         cellViewObject = [cell cellView];
     }
     if (![cellViewObject isKindOfClass:[UIView class]]) {
+        WXLogBubbleSkip(cell, @"no cellView", viewModel, nil, nil, 0);
         return;
     }
     UIView *cellView = (UIView *)cellViewObject;
@@ -185,6 +201,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
     }
     if (bubbleView == nil || ![bubbleView isDescendantOfView:cellView]) {
         WXRemoveTimeLabel(cellView);
+        WXLogBubbleSkip(cell, @"no bubble", viewModel, cellView, bubbleView, 0);
         return;
     }
 
@@ -194,12 +211,14 @@ static void WXUpdateTimeLabelForCell(id cell) {
     }
     if (message == nil) {
         WXRemoveTimeLabel(cellView);
+        WXLogBubbleSkip(cell, @"no messageWrap", viewModel, cellView, bubbleView, 0);
         return;
     }
 
     NSTimeInterval timestamp = WXMessageTimestamp(message);
     if (timestamp <= 0.0) {
         WXRemoveTimeLabel(cellView);
+        WXLogBubbleSkip(cell, @"no timestamp", viewModel, cellView, bubbleView, 0);
         return;
     }
 
@@ -244,6 +263,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
     if (CGRectGetWidth(bubbleRect) < width + rightInset + 8.0 || CGRectGetHeight(bubbleRect) < 22.0 ||
         x < CGRectGetMinX(bubbleRect) + 4.0 || y < CGRectGetMinY(bubbleRect) + 4.0) {
         label.hidden = YES;
+        WXLogBubbleSkip(cell, @"bubble too small", viewModel, cellView, bubbleView, timestamp);
         return;
     }
     label.hidden = NO;
