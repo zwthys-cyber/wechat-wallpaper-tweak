@@ -178,12 +178,12 @@ static void WXUpdateTimeLabelForCell(id cell) {
 
     UIView *bubbleView = nil;
     if ([cellView respondsToSelector:@selector(getBgImageView)]) {
-        id value = [cellView getBgImageView];
+        id value = [(id)cellView getBgImageView];
         if ([value isKindOfClass:[UIView class]]) {
             bubbleView = (UIView *)value;
         }
     }
-    if (bubbleView == nil) {
+    if (bubbleView == nil || ![bubbleView isDescendantOfView:cellView]) {
         WXRemoveTimeLabel(cellView);
         return;
     }
