@@ -267,7 +267,7 @@
 
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:@"气泡内的 ✓ 表示消息已发送；微信个人号不提供对方已读回执。"
+                                                                  message:@"✓✓ 为仿 Telegram 视觉；微信个人号不提供对方已读回执。发送中/失败仍显示 … 或 !。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前壁纸"
@@ -282,13 +282,25 @@
         WXSetMessageBubbleInfoEnabled(!infoEnabled);
     }]];
     if (infoEnabled) {
-        BOOL alwaysCheck = WXMessageBubbleAlwaysCheckEnabled();
-        [sheet addAction:[UIAlertAction actionWithTitle:(alwaysCheck ? @"气泡状态：切换为真实发送状态" : @"气泡状态：切换为始终 ✓（仿 Telegram）")
+        WXMessageBubbleStatusMode mode = WXMessageBubbleStatusModeValue();
+        NSString *modeName = @"真实发送";
+        if (mode == WXMessageBubbleStatusModeDoubleCheck) {
+            modeName = @"仿 Telegram 双勾 ✓✓";
+        } else if (mode == WXMessageBubbleStatusModeSingleCheck) {
+            modeName = @"单勾 ✓";
+        }
+        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"状态标识：%@（点击切换）", modeName]
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) {
-            WXSetMessageBubbleAlwaysCheckEnabled(!alwaysCheck);
+            WXSetMessageBubbleStatusMode((WXMessageBubbleStatusMode)((mode + 1) % 3));
         }]];
     }
+    BOOL roundedBubbles = WXMessageBubbleRoundedBubblesEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(roundedBubbles ? @"关闭圆角气泡（恢复微信原生）" : @"开启圆角气泡（WeChat White）")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        WXSetMessageBubbleRoundedBubblesEnabled(!roundedBubbles);
+    }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"诊断日志"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {

@@ -7,8 +7,17 @@ FOUNDATION_EXPORT NSNotificationName const WXMessageBubbleSettingsDidChangeNotif
 FOUNDATION_EXPORT BOOL WXMessageBubbleInfoEnabled(void);
 FOUNDATION_EXPORT void WXSetMessageBubbleInfoEnabled(BOOL enabled);
 
-FOUNDATION_EXPORT BOOL WXMessageBubbleAlwaysCheckEnabled(void);
-FOUNDATION_EXPORT void WXSetMessageBubbleAlwaysCheckEnabled(BOOL enabled);
+typedef NS_ENUM(NSInteger, WXMessageBubbleStatusMode) {
+    WXMessageBubbleStatusModeReal = 0,
+    WXMessageBubbleStatusModeDoubleCheck = 1,
+    WXMessageBubbleStatusModeSingleCheck = 2,
+};
+
+FOUNDATION_EXPORT WXMessageBubbleStatusMode WXMessageBubbleStatusModeValue(void);
+FOUNDATION_EXPORT void WXSetMessageBubbleStatusMode(WXMessageBubbleStatusMode mode);
+
+FOUNDATION_EXPORT BOOL WXMessageBubbleRoundedBubblesEnabled(void);
+FOUNDATION_EXPORT void WXSetMessageBubbleRoundedBubblesEnabled(BOOL enabled);
 
 FOUNDATION_EXPORT void WXInstallMessageBubbleHooks(void);
 FOUNDATION_EXPORT void WXRefreshMessageBubbleLabels(void);

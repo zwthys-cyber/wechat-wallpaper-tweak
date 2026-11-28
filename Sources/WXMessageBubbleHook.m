@@ -14,7 +14,9 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 @end
 
 static NSString * const WXMessageBubbleInfoKey = @"WXChatWallpaper.bubbleInfoEnabled";
-static NSString * const WXMessageBubbleAlwaysCheckKey = @"WXChatWallpaper.bubbleAlwaysCheckEnabled";
+static NSString * const WXMessageBubbleStatusModeKey = @"WXChatWallpaper.bubbleStatusMode";
+static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBubbles";
+static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
 
@@ -37,14 +39,34 @@ void WXSetMessageBubbleInfoEnabled(BOOL enabled) {
     [[NSNotificationCenter defaultCenter] postNotificationName:WXMessageBubbleSettingsDidChangeNotification object:nil];
 }
 
-BOOL WXMessageBubbleAlwaysCheckEnabled(void) {
-    return [[NSUserDefaults standardUserDefaults] boolForKey:WXMessageBubbleAlwaysCheckKey];
+WXMessageBubbleStatusMode WXMessageBubbleStatusModeValue(void) {
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:WXMessageBubbleStatusModeKey];
+    if (value == nil) {
+        return WXMessageBubbleStatusModeDoubleCheck;
+    }
+    NSInteger mode = [value integerValue];
+    if (mode < WXMessageBubbleStatusModeReal || mode > WXMessageBubbleStatusModeSingleCheck) {
+        return WXMessageBubbleStatusModeDoubleCheck;
+    }
+    return (WXMessageBubbleStatusMode)mode;
 }
 
-void WXSetMessageBubbleAlwaysCheckEnabled(BOOL enabled) {
-    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:WXMessageBubbleAlwaysCheckKey];
+void WXSetMessageBubbleStatusMode(WXMessageBubbleStatusMode mode) {
+    [[NSUserDefaults standardUserDefaults] setInteger:mode forKey:WXMessageBubbleStatusModeKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
-    WXLog(@"气泡状态显示模式 = %@", enabled ? @"始终 ✓" : @"真实发送状态");
+    WXLog(@"气泡状态标识 = %ld", (long)mode);
+    [[NSNotificationCenter defaultCenter] postNotificationName:WXMessageBubbleSettingsDidChangeNotification object:nil];
+}
+
+BOOL WXMessageBubbleRoundedBubblesEnabled(void) {
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:WXMessageBubbleRoundedKey];
+    return value != nil ? [value boolValue] : YES;
+}
+
+void WXSetMessageBubbleRoundedBubblesEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:WXMessageBubbleRoundedKey];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+    WXLog(@"圆角气泡 = %d", enabled);
     [[NSNotificationCenter defaultCenter] postNotificationName:WXMessageBubbleSettingsDidChangeNotification object:nil];
 }
 
@@ -119,9 +141,6 @@ static NSString *WXStatusText(id viewModel, BOOL sender) {
     if (!sender) {
         return @"";
     }
-    if (WXMessageBubbleAlwaysCheckEnabled()) {
-        return @"✓";
-    }
     @try {
         if ([viewModel respondsToSelector:@selector(isShowSendFailView)] && [viewModel isShowSendFailView]) {
             return @"!";
@@ -131,7 +150,15 @@ static NSString *WXStatusText(id viewModel, BOOL sender) {
         }
     } @catch (__unused NSException *exception) {
     }
-    return @"✓";
+    switch (WXMessageBubbleStatusModeValue()) {
+        case WXMessageBubbleStatusModeDoubleCheck:
+            return @"✓✓";
+        case WXMessageBubbleStatusModeSingleCheck:
+            return @"✓";
+        case WXMessageBubbleStatusModeReal:
+        default:
+            return @"✓";
+    }
 }
 
 static void WXRemoveTimeLabel(UIView *cellView) {
@@ -153,20 +180,116 @@ static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView
           timestamp);
 }
 
+
+#pragma mark - Rounded bubble
+
+static NSCache<NSString *, UIImage *> *WXBubbleImageCache(void) {
+    static NSCache<NSString *, UIImage *> *cache = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 8;
+    });
+    return cache;
+}
+
+static UIImage *WXBubbleImage(BOOL outgoing, BOOL dark) {
+    NSString *key = [NSString stringWithFormat:@"%d-%d", outgoing, dark];
+    UIImage *cached = [WXBubbleImageCache() objectForKey:key];
+    if (cached != nil) {
+        return cached;
+    }
+    CGSize size = CGSizeMake(80.0, 80.0);
+    CGFloat tailWidth = 7.0;
+    CGFloat radius = 16.0;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        UIColor *fill = nil;
+        if (outgoing) {
+            fill = dark ? [UIColor colorWithRed:0.22 green:0.47 blue:0.21 alpha:1.0]
+                        : [UIColor colorWithRed:0.584 green:0.925 blue:0.412 alpha:1.0];
+        } else {
+            fill = dark ? [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0]
+                        : [UIColor whiteColor];
+        }
+        CGFloat bodyX = outgoing ? 0.0 : tailWidth;
+        CGFloat bodyWidth = size.width - tailWidth;
+        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bodyX, 0.0, bodyWidth, size.height)
+                                                       cornerRadius:radius];
+        CGFloat tailY = size.height - 18.0;
+        UIBezierPath *tail = [UIBezierPath bezierPath];
+        if (outgoing) {
+            [tail moveToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY)];
+            [tail addLineToPoint:CGPointMake(bodyX + bodyWidth + tailWidth - 1.0, tailY + 4.0)];
+            [tail addLineToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY + 11.0)];
+        } else {
+            [tail moveToPoint:CGPointMake(bodyX + 1.0, tailY)];
+            [tail addLineToPoint:CGPointMake(bodyX - tailWidth + 1.0, tailY + 4.0)];
+            [tail addLineToPoint:CGPointMake(bodyX + 1.0, tailY + 11.0)];
+        }
+        [tail closePath];
+        [path appendPath:tail];
+        [fill setFill];
+        [path fill];
+        if (!outgoing) {
+            UIColor *border = dark ? [UIColor colorWithWhite:1.0 alpha:0.08] : [UIColor colorWithWhite:0.0 alpha:0.08];
+            [border setStroke];
+            path.lineWidth = 0.5;
+            [path stroke];
+        }
+    }];
+    CGFloat leftCap = outgoing ? 20.0 : 27.0;
+    CGFloat rightCap = outgoing ? 27.0 : 20.0;
+    UIImage *resizable = [image resizableImageWithCapInsets:UIEdgeInsetsMake(20.0, leftCap, 20.0, rightCap)
+                                              resizingMode:UIImageResizingModeStretch];
+    [WXBubbleImageCache() setObject:resizable forKey:key];
+    return resizable;
+}
+
+static void WXApplyRoundedBubbleStyle(UIView *cellView, UIView *bubbleView, BOOL sender) {
+    if (![bubbleView isKindOfClass:[UIImageView class]]) {
+        return;
+    }
+    UIImageView *imageView = (UIImageView *)bubbleView;
+    Class textClass = NSClassFromString(@"TextMessageCellView");
+    BOOL isText = textClass != Nil && [cellView isKindOfClass:textClass];
+    NSDictionary *saved = objc_getAssociatedObject(imageView, WXOriginalBubbleStateKey);
+
+    if (!isText) {
+        if (saved != nil) {
+            objc_setAssociatedObject(imageView, WXOriginalBubbleStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+
+    if (!WXMessageBubbleRoundedBubblesEnabled()) {
+        if (saved != nil) {
+            id originalImage = saved[@"image"];
+            imageView.image = [originalImage isKindOfClass:[UIImage class]] ? originalImage : nil;
+            imageView.contentMode = [saved[@"mode"] integerValue];
+            objc_setAssociatedObject(imageView, WXOriginalBubbleStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return;
+    }
+
+    if (saved == nil) {
+        NSMutableDictionary *state = [NSMutableDictionary dictionary];
+        state[@"image"] = imageView.image ?: [NSNull null];
+        state[@"mode"] = @(imageView.contentMode);
+        objc_setAssociatedObject(imageView, WXOriginalBubbleStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    BOOL dark = cellView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    imageView.image = WXBubbleImage(sender, dark);
+    imageView.contentMode = UIViewContentModeScaleToFill;
+}
+
 #pragma mark - Label update
+
 
 static void WXUpdateTimeLabelForCell(id cell) {
     if (WXMessageBubbleHookDisabled) {
-        return;
-    }
-    if (!WXMessageBubbleInfoEnabled()) {
-        @try {
-            id cellView = [cell respondsToSelector:@selector(cellView)] ? [cell cellView] : nil;
-            if ([cellView isKindOfClass:[UIView class]]) {
-                WXRemoveTimeLabel((UIView *)cellView);
-            }
-        } @catch (__unused NSException *exception) {
-        }
         return;
     }
 
@@ -205,6 +328,17 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
 
+    BOOL sender = NO;
+    if ([viewModel respondsToSelector:@selector(isSender)]) {
+        sender = [viewModel isSender];
+    }
+    WXApplyRoundedBubbleStyle(cellView, bubbleView, sender);
+
+    if (!WXMessageBubbleInfoEnabled()) {
+        WXRemoveTimeLabel(cellView);
+        return;
+    }
+
     id message = nil;
     if ([viewModel respondsToSelector:@selector(messageWrap)]) {
         message = [viewModel messageWrap];
@@ -222,17 +356,13 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
 
-    BOOL sender = NO;
-    if ([viewModel respondsToSelector:@selector(isSender)]) {
-        sender = [viewModel isSender];
-    }
-
     NSString *timeText = WXFormatTime(timestamp);
     NSString *statusText = WXStatusText(viewModel, sender);
     NSString *text = statusText.length > 0 ? [NSString stringWithFormat:@"%@ %@", timeText, statusText] : timeText;
 
-    CGFloat rightInset = sender ? 12.0 : 9.0;
-    CGFloat bottomInset = 4.0;
+    BOOL dark = cellView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    CGFloat rightInset = sender ? 16.0 : 14.0;
+    CGFloat bottomInset = 6.0;
     CGFloat labelHeight = 13.0;
     CGFloat maxWidth = 120.0;
 
@@ -251,6 +381,8 @@ static void WXUpdateTimeLabelForCell(id cell) {
     label.text = text;
     if ([statusText isEqualToString:@"!"]) {
         label.textColor = [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0];
+    } else if (dark) {
+        label.textColor = sender ? [UIColor colorWithWhite:0.90 alpha:0.85] : [UIColor colorWithWhite:0.75 alpha:1.0];
     } else {
         label.textColor = sender ? [UIColor colorWithWhite:0.36 alpha:1.0] : [UIColor colorWithWhite:0.62 alpha:1.0];
     }
@@ -358,7 +490,7 @@ void WXInstallMessageBubbleHooks(void) {
             WXRefreshMessageBubbleLabels();
         }];
     });
-    WXLog(@"ChatTableViewCell hooks: setViewModel=%d layoutSubviews=%d infoEnabled=%d alwaysCheck=%d",
+    WXLog(@"ChatTableViewCell hooks: setViewModel=%d layoutSubviews=%d infoEnabled=%d statusMode=%ld rounded=%d",
           WXOriginalSetViewModel != NULL, WXOriginalCellLayoutSubviews != NULL,
-          WXMessageBubbleInfoEnabled(), WXMessageBubbleAlwaysCheckEnabled());
+          WXMessageBubbleInfoEnabled(), (long)WXMessageBubbleStatusModeValue(), WXMessageBubbleRoundedBubblesEnabled());
 }
