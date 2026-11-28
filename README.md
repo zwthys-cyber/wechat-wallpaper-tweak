@@ -17,7 +17,7 @@
   - 「应用于所有聊天」
   - 分享当前壁纸
   - 预览内带微信风格示例气泡与时间（对应参考图二）
-- 应用到聊天：所有 `BaseMsgContentViewController` 聊天页背景被替换/覆盖，支持自动刷新
+- 应用到聊天：普通会话（`BaseMsgContentViewController`）与公众号会话（`BrandSessionViewController`）背景被替换/覆盖，支持自动刷新
 - 备用入口：微信内 **三指长按 1 秒** 打开聊天壁纸
 - 诊断日志：壁纸页「编辑 → 诊断日志」，可直接分享
 
@@ -26,6 +26,10 @@
 - 参考图一里那 9 张 Telegram 官方预设壁纸（服务端资源，仓库中不存在）。按需求改为纯色 / 渐变色板。
 - 每个聊天独立壁纸（当前是全局应用；后续可加）
 - 真正的聊天气泡皮肤替换（预览里的气泡只是示意，不改聊天页气泡）
+
+## 下载
+
+最新构建：[Releases](https://github.com/zwthys-cyber/wechat-wallpaper-tweak/releases)
 
 ## 安装
 

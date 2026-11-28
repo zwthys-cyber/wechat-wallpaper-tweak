@@ -18,6 +18,8 @@
     [super viewDidLoad];
     self.title = @"聊天壁纸";
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
+    self.navigationController.navigationBar.tintColor = [UIColor labelColor];
+    self.navigationController.navigationBar.prefersLargeTitles = NO;
     self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
 
     NSArray<UIViewController *> *stack = self.navigationController.viewControllers;
