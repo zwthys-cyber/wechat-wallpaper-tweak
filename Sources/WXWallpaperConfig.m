@@ -82,7 +82,12 @@ static NSString * const WXConfigIdentifierKey = @"WXChatWallpaper.identifier";
     _didLoad = YES;
 }
 
-- (BOOL)applyImage:(UIImage *)image identifier:(NSString *)identifier blur:(BOOL)blur motion:(BOOL)motion error:(NSError **)error {
+- (BOOL)applyImage:(UIImage *)image
+        identifier:(NSString *)identifier
+              blur:(BOOL)blur
+            motion:(BOOL)motion
+      blurredImage:(UIImage *)preparedBlurredImage
+             error:(NSError **)error {
     if (image == nil) {
         if (error != NULL) {
             *error = [NSError errorWithDomain:@"WXChatWallpaper" code:1 userInfo:@{ NSLocalizedDescriptionKey: @"图片为空" }];
@@ -115,6 +120,26 @@ static NSString * const WXConfigIdentifierKey = @"WXChatWallpaper.identifier";
 
     [[NSFileManager defaultManager] removeItemAtPath:[self blurredPath] error:nil];
     _cachedBlurredImage = nil;
+
+    if (blur) {
+        UIImage *blurred = preparedBlurredImage;
+        if (blurred == nil) {
+            CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
+            blurred = WXBlurImage(prepared, 30.0);
+            WXLog(@"应用时生成模糊图耗时 %.3fs", CFAbsoluteTimeGetCurrent() - start);
+        }
+        if (blurred != nil) {
+            @synchronized (self) {
+                _cachedBlurredImage = blurred;
+            }
+            NSData *blurredData = UIImageJPEGRepresentation(blurred, 0.85);
+            if (blurredData.length > 0) {
+                [blurredData writeToFile:[self blurredPath] options:NSDataWritingAtomic error:nil];
+            }
+            WXLog(@"已缓存模糊壁纸 %.0fx%.0f", blurred.size.width, blurred.size.height);
+        }
+    }
+
     _image = prepared;
     _identifier = identifier ?: @"";
     _enabled = YES;
@@ -168,6 +193,26 @@ static NSString * const WXConfigIdentifierKey = @"WXChatWallpaper.identifier";
     [[NSUserDefaults standardUserDefaults] setBool:motion forKey:WXConfigMotionKey];
     [[NSUserDefaults standardUserDefaults] synchronize];
     [[NSNotificationCenter defaultCenter] postNotificationName:WXWallpaperConfigDidChangeNotification object:self];
+}
+
+- (UIImage *)cachedBlurredImage {
+    @synchronized (self) {
+        if (_cachedBlurredImage != nil) {
+            return _cachedBlurredImage;
+        }
+    }
+    NSString *cachePath = [self blurredPath];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:cachePath]) {
+        return nil;
+    }
+    NSData *data = [NSData dataWithContentsOfFile:cachePath options:NSDataReadingMappedIfSafe error:nil];
+    UIImage *image = data.length > 0 ? [UIImage imageWithData:data] : nil;
+    if (image != nil) {
+        @synchronized (self) {
+            _cachedBlurredImage = image;
+        }
+    }
+    return image;
 }
 
 - (void)requestBlurredImage:(void (^)(UIImage * _Nullable))completion {

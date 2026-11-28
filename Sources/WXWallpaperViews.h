@@ -22,6 +22,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, strong, readonly) WXWallpaperItem *item;
 - (void)setBlurEnabled:(BOOL)enabled;
 - (void)setMotionEnabled:(BOOL)enabled;
+- (nullable UIImage *)currentBlurredImage;
 - (UIImage *)currentRenderedImage;
 @end
 

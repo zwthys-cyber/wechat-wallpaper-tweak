@@ -284,11 +284,14 @@
         [self showToast:@"无法生成壁纸"];
         return;
     }
+    WXWallpaperPageView *currentPage = self.pages[self.selectedIndex];
+    UIImage *blurredImage = [currentPage currentBlurredImage];
     NSError *error = nil;
     BOOL success = [[WXWallpaperConfig sharedConfig] applyImage:image
                                                      identifier:item.identifier
                                                            blur:self.blurEnabled
                                                          motion:self.motionEnabled
+                                                   blurredImage:blurredImage
                                                           error:&error];
     if (!success) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"应用失败"

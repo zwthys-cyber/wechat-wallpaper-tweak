@@ -18,7 +18,10 @@ NS_ASSUME_NONNULL_BEGIN
         identifier:(NSString *)identifier
               blur:(BOOL)blur
             motion:(BOOL)motion
+      blurredImage:(nullable UIImage *)blurredImage
              error:(NSError * _Nullable * _Nullable)error;
+
+- (nullable UIImage *)cachedBlurredImage;
 
 - (void)clear;
 

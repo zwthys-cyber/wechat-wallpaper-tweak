@@ -181,9 +181,17 @@
     }
     self.hidden = NO;
     self.backgroundColor = [UIColor clearColor];
-    self.imageView.image = config.image;
     self.blurEnabled = config.blur;
     self.motionEnabled = config.motion;
+
+    if (config.blur) {
+        UIImage *cachedBlurredImage = [config cachedBlurredImage];
+        if (cachedBlurredImage != nil) {
+            self.imageView.image = cachedBlurredImage;
+            return;
+        }
+    }
+    self.imageView.image = config.image;
 
     NSUInteger generation = ++self.generation;
     if (config.blur) {
@@ -621,6 +629,10 @@
     y = MAX(-36.0, MIN(36.0, y));
     self.motionOffset = CGPointMake(x, y);
     self.motionContainer.transform = CGAffineTransformMakeTranslation(x, y);
+}
+
+- (UIImage *)currentBlurredImage {
+    return self.blurredImage;
 }
 
 - (UIImage *)currentRenderedImage {
