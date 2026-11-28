@@ -297,6 +297,41 @@ static void WXChatViewDidAppear(id self, SEL _cmd, BOOL animated) {
     }
 }
 
+#pragma mark - Brand (official account) chat hooks
+
+static WXVoidVoidIMP WXOriginalBrandViewDidLoad = NULL;
+static WXVoidBOOLIMP WXOriginalBrandViewDidAppear = NULL;
+
+static void WXBrandViewDidLoad(id self, SEL _cmd) {
+    @try {
+        if (WXOriginalBrandViewDidLoad != NULL) {
+            WXOriginalBrandViewDidLoad(self, _cmd);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"BrandSessionViewController viewDidLoad original");
+    }
+    @try {
+        WXScheduleChatBackground((UIViewController *)self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"BrandSessionViewController viewDidLoad hook");
+    }
+}
+
+static void WXBrandViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    @try {
+        if (WXOriginalBrandViewDidAppear != NULL) {
+            WXOriginalBrandViewDidAppear(self, _cmd, animated);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"BrandSessionViewController viewDidAppear original");
+    }
+    @try {
+        WXScheduleChatBackground((UIViewController *)self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"BrandSessionViewController viewDidAppear hook");
+    }
+}
+
 #pragma mark - Settings entry
 
 static void WXPresentGallery(UIViewController *presenter) {
@@ -378,6 +413,41 @@ static void WXBackgroundViewDidAppear(id self, SEL _cmd, BOOL animated) {
     }
 }
 
+static WXVoidVoidIMP WXOriginalWCBackgroundViewDidLoad = NULL;
+static WXVoidBOOLIMP WXOriginalWCBackgroundViewDidAppear = NULL;
+
+static void WXWCBackgroundViewDidLoad(id self, SEL _cmd) {
+    @try {
+        if (WXOriginalWCBackgroundViewDidLoad != NULL) {
+            WXOriginalWCBackgroundViewDidLoad(self, _cmd);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WCSetBackgroundViewController viewDidLoad original");
+    }
+    @try {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WXInstallSettingsButton((UIViewController *)self);
+        });
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WCSetBackgroundViewController viewDidLoad hook");
+    }
+}
+
+static void WXWCBackgroundViewDidAppear(id self, SEL _cmd, BOOL animated) {
+    @try {
+        if (WXOriginalWCBackgroundViewDidAppear != NULL) {
+            WXOriginalWCBackgroundViewDidAppear(self, _cmd, animated);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WCSetBackgroundViewController viewDidAppear original");
+    }
+    @try {
+        WXInstallSettingsButton((UIViewController *)self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WCSetBackgroundViewController viewDidAppear hook");
+    }
+}
+
 #pragma mark - Fallback gesture
 
 @interface WXFallbackGestureTarget : NSObject
@@ -452,6 +522,20 @@ static void WXInstallHooks(void) {
         WXLog(@"未找到 BaseMsgContentViewController（第 %ld 次）", (long)WXHookAttempt);
     }
 
+    Class brandClass = NSClassFromString(@"BrandSessionViewController");
+    if (brandClass != Nil) {
+        if (WXOriginalBrandViewDidLoad == NULL) {
+            WXSwizzleInstanceMethod(brandClass, @selector(viewDidLoad), (IMP)WXBrandViewDidLoad, (IMP *)&WXOriginalBrandViewDidLoad);
+        }
+        if (WXOriginalBrandViewDidAppear == NULL) {
+            WXSwizzleInstanceMethod(brandClass, @selector(viewDidAppear:), (IMP)WXBrandViewDidAppear, (IMP *)&WXOriginalBrandViewDidAppear);
+        }
+        WXLog(@"BrandSessionViewController hooks: viewDidLoad=%d viewDidAppear=%d",
+              WXOriginalBrandViewDidLoad != NULL, WXOriginalBrandViewDidAppear != NULL);
+    } else {
+        WXLog(@"未找到 BrandSessionViewController（第 %ld 次）", (long)WXHookAttempt);
+    }
+
     Class backgroundClass = NSClassFromString(@"MMChatBackgroundSettingViewController");
     if (backgroundClass != Nil) {
         if (WXOriginalBackgroundViewDidLoad == NULL) {
@@ -465,6 +549,20 @@ static void WXInstallHooks(void) {
     } else {
         allReady = NO;
         WXLog(@"未找到 MMChatBackgroundSettingViewController（第 %ld 次）", (long)WXHookAttempt);
+    }
+
+    Class wcBackgroundClass = NSClassFromString(@"WCSetBackgroundViewController");
+    if (wcBackgroundClass != Nil) {
+        if (WXOriginalWCBackgroundViewDidLoad == NULL) {
+            WXSwizzleInstanceMethod(wcBackgroundClass, @selector(viewDidLoad), (IMP)WXWCBackgroundViewDidLoad, (IMP *)&WXOriginalWCBackgroundViewDidLoad);
+        }
+        if (WXOriginalWCBackgroundViewDidAppear == NULL) {
+            WXSwizzleInstanceMethod(wcBackgroundClass, @selector(viewDidAppear:), (IMP)WXWCBackgroundViewDidAppear, (IMP *)&WXOriginalWCBackgroundViewDidAppear);
+        }
+        WXLog(@"WCSetBackgroundViewController hooks: viewDidLoad=%d viewDidAppear=%d",
+              WXOriginalWCBackgroundViewDidLoad != NULL, WXOriginalWCBackgroundViewDidAppear != NULL);
+    } else {
+        WXLog(@"未找到 WCSetBackgroundViewController（第 %ld 次）", (long)WXHookAttempt);
     }
 
     if (!allReady && WXHookAttempt < 10) {
