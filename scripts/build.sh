@@ -32,6 +32,7 @@ fi
   -framework QuartzCore \
   -framework CoreGraphics \
   -framework CoreImage \
+  -framework CoreMotion \
   -framework PhotosUI \
   -install_name @rpath/WXChatWallpaper.dylib \
   -compatibility_version 1.0.0 \

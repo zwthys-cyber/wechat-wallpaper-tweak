@@ -1,6 +1,7 @@
 #import "WXWallpaperViews.h"
 #import "WXWallpaperConfig.h"
 #import "WXCommon.h"
+#import <CoreMotion/CoreMotion.h>
 
 #pragma mark - Background view
 
@@ -9,6 +10,9 @@
 @property (nonatomic, assign) BOOL motionEnabled;
 @property (nonatomic, assign) BOOL blurEnabled;
 @property (nonatomic, assign) NSUInteger generation;
+@property (nonatomic, strong, nullable) CMMotionManager *motionManager;
+@property (nonatomic, assign) CGPoint motionOffset;
+@property (nonatomic, assign) BOOL didLogMotionUnavailable;
 @end
 
 @implementation WXWallpaperBackgroundView
@@ -28,6 +32,14 @@
                                                  selector:@selector(configDidChange:)
                                                      name:WXWallpaperConfigDidChangeNotification
                                                    object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(appDidEnterBackground:)
+                                                     name:UIApplicationDidEnterBackgroundNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(appWillEnterForeground:)
+                                                     name:UIApplicationWillEnterForegroundNotification
+                                                   object:nil];
         [self refresh];
     }
     return self;
@@ -35,6 +47,7 @@
 
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self stopMotionUpdates];
 }
 
 - (void)configDidChange:(NSNotification *)notification {
@@ -43,10 +56,31 @@
     });
 }
 
+- (void)appDidEnterBackground:(NSNotification *)notification {
+    [self stopMotionUpdates];
+}
+
+- (void)appWillEnterForeground:(NSNotification *)notification {
+    if (self.motionEnabled && self.window != nil) {
+        [self startMotionUpdates];
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window == nil) {
+        [self stopMotionUpdates];
+    } else if (self.motionEnabled) {
+        [self startMotionUpdates];
+    }
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat inset = self.motionEnabled ? -44.0 : 0.0;
-    self.imageView.frame = CGRectInset(self.bounds, inset, inset);
+    CGRect imageBounds = CGRectInset(self.bounds, inset, inset);
+    self.imageView.bounds = CGRectMake(0.0, 0.0, imageBounds.size.width, imageBounds.size.height);
+    self.imageView.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
 }
 
 - (void)setMotionEnabled:(BOOL)enabled {
@@ -54,23 +88,68 @@
         return;
     }
     _motionEnabled = enabled;
-    for (UIMotionEffect *effect in self.imageView.motionEffects.copy) {
-        [self.imageView removeMotionEffect:effect];
-    }
     if (enabled) {
-        UIInterpolatingMotionEffect *horizontal = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.x"
-                                                                                                  type:UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-        horizontal.minimumRelativeValue = @(32.0);
-        horizontal.maximumRelativeValue = @(-32.0);
-        UIInterpolatingMotionEffect *vertical = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.y"
-                                                                                                type:UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis];
-        vertical.minimumRelativeValue = @(32.0);
-        vertical.maximumRelativeValue = @(-32.0);
-        UIMotionEffectGroup *group = [[UIMotionEffectGroup alloc] init];
-        group.motionEffects = @[horizontal, vertical];
-        [self.imageView addMotionEffect:group];
+        if (self.window != nil) {
+            [self startMotionUpdates];
+        }
+    } else {
+        [self stopMotionUpdates];
+        [UIView animateWithDuration:0.2 animations:^{
+            self.imageView.transform = CGAffineTransformIdentity;
+        }];
     }
     [self setNeedsLayout];
+}
+
+- (void)startMotionUpdates {
+    if (self.motionManager.isDeviceMotionActive) {
+        return;
+    }
+    CMMotionManager *manager = [[CMMotionManager alloc] init];
+    if (!manager.isDeviceMotionAvailable) {
+        if (!self.didLogMotionUnavailable) {
+            self.didLogMotionUnavailable = YES;
+            WXLog(@"deviceMotion 不可用，动态效果不会移动");
+        }
+        return;
+    }
+    manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    self.motionManager = manager;
+    __weak typeof(self) weakSelf = self;
+    [manager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
+                                withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil || !strongSelf.motionEnabled) {
+            return;
+        }
+        if (motion == nil) {
+            if (error != nil) {
+                WXLog(@"deviceMotion 更新失败: %@", error);
+            }
+            return;
+        }
+        CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+        [strongSelf updateMotionOffset:target];
+    }];
+    WXLog(@"动态效果已启动");
+}
+
+- (void)stopMotionUpdates {
+    if (self.motionManager != nil) {
+        [self.motionManager stopDeviceMotionUpdates];
+        self.motionManager = nil;
+        WXLog(@"动态效果已停止");
+    }
+    self.motionOffset = CGPointZero;
+}
+
+- (void)updateMotionOffset:(CGPoint)target {
+    CGFloat x = self.motionOffset.x * 0.82 + target.x * 0.18;
+    CGFloat y = self.motionOffset.y * 0.82 + target.y * 0.18;
+    x = MAX(-36.0, MIN(36.0, x));
+    y = MAX(-36.0, MIN(36.0, y));
+    self.motionOffset = CGPointMake(x, y);
+    self.imageView.transform = CGAffineTransformMakeTranslation(x, y);
 }
 
 - (void)refresh {
@@ -292,6 +371,9 @@
 @property (nonatomic, assign) BOOL motionEnabled;
 @property (nonatomic, strong, nullable) UIImage *blurredImage;
 @property (nonatomic, assign) BOOL blurRequested;
+@property (nonatomic, strong, nullable) CMMotionManager *motionManager;
+@property (nonatomic, assign) CGPoint motionOffset;
+@property (nonatomic, assign) BOOL didLogMotionUnavailable;
 @end
 
 @implementation WXWallpaperPageView
@@ -338,14 +420,49 @@
             }
             _gradientLayer.colors = colors;
         }
+
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(appDidEnterBackground:)
+                                                     name:UIApplicationDidEnterBackgroundNotification
+                                                   object:nil];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+                                                 selector:@selector(appWillEnterForeground:)
+                                                     name:UIApplicationWillEnterForegroundNotification
+                                                   object:nil];
     }
     return self;
+}
+
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self stopMotionUpdates];
+}
+
+- (void)appDidEnterBackground:(NSNotification *)notification {
+    [self stopMotionUpdates];
+}
+
+- (void)appWillEnterForeground:(NSNotification *)notification {
+    if (self.motionEnabled && self.window != nil) {
+        [self startMotionUpdates];
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window == nil) {
+        [self stopMotionUpdates];
+    } else if (self.motionEnabled) {
+        [self startMotionUpdates];
+    }
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat inset = self.motionEnabled ? -44.0 : 0.0;
-    self.motionContainer.frame = CGRectInset(self.bounds, inset, inset);
+    CGRect containerBounds = CGRectInset(self.bounds, inset, inset);
+    self.motionContainer.bounds = CGRectMake(0.0, 0.0, containerBounds.size.width, containerBounds.size.height);
+    self.motionContainer.center = CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds));
     self.baseImageView.frame = self.motionContainer.bounds;
     self.blurredImageView.frame = self.motionContainer.bounds;
     [CATransaction begin];
@@ -400,26 +517,69 @@
         return;
     }
     self.motionEnabled = enabled;
-    for (UIMotionEffect *effect in self.motionContainer.motionEffects.copy) {
-        [self.motionContainer removeMotionEffect:effect];
-    }
     if (enabled) {
-        UIInterpolatingMotionEffect *horizontal = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.x"
-                                                                                                  type:UIInterpolatingMotionEffectTypeTiltAlongHorizontalAxis];
-        horizontal.minimumRelativeValue = @(32.0);
-        horizontal.maximumRelativeValue = @(-32.0);
-        UIInterpolatingMotionEffect *vertical = [[UIInterpolatingMotionEffect alloc] initWithKeyPath:@"center.y"
-                                                                                                type:UIInterpolatingMotionEffectTypeTiltAlongVerticalAxis];
-        vertical.minimumRelativeValue = @(32.0);
-        vertical.maximumRelativeValue = @(-32.0);
-        UIMotionEffectGroup *group = [[UIMotionEffectGroup alloc] init];
-        group.motionEffects = @[horizontal, vertical];
-        [self.motionContainer addMotionEffect:group];
+        if (self.window != nil) {
+            [self startMotionUpdates];
+        }
+    } else {
+        [self stopMotionUpdates];
     }
     [UIView animateWithDuration:0.2 animations:^{
+        if (!self.motionEnabled) {
+            self.motionContainer.transform = CGAffineTransformIdentity;
+        }
         [self setNeedsLayout];
         [self layoutIfNeeded];
     }];
+}
+
+- (void)startMotionUpdates {
+    if (self.motionManager.isDeviceMotionActive) {
+        return;
+    }
+    CMMotionManager *manager = [[CMMotionManager alloc] init];
+    if (!manager.isDeviceMotionAvailable) {
+        if (!self.didLogMotionUnavailable) {
+            self.didLogMotionUnavailable = YES;
+            WXLog(@"deviceMotion 不可用，预览动态效果不会移动");
+        }
+        return;
+    }
+    manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    self.motionManager = manager;
+    __weak typeof(self) weakSelf = self;
+    [manager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
+                                withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (strongSelf == nil || !strongSelf.motionEnabled) {
+            return;
+        }
+        if (motion == nil) {
+            if (error != nil) {
+                WXLog(@"预览 deviceMotion 更新失败: %@", error);
+            }
+            return;
+        }
+        CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+        [strongSelf updateMotionOffset:target];
+    }];
+}
+
+- (void)stopMotionUpdates {
+    if (self.motionManager != nil) {
+        [self.motionManager stopDeviceMotionUpdates];
+        self.motionManager = nil;
+    }
+    self.motionOffset = CGPointZero;
+}
+
+- (void)updateMotionOffset:(CGPoint)target {
+    CGFloat x = self.motionOffset.x * 0.82 + target.x * 0.18;
+    CGFloat y = self.motionOffset.y * 0.82 + target.y * 0.18;
+    x = MAX(-36.0, MIN(36.0, x));
+    y = MAX(-36.0, MIN(36.0, y));
+    self.motionOffset = CGPointMake(x, y);
+    self.motionContainer.transform = CGAffineTransformMakeTranslation(x, y);
 }
 
 - (UIImage *)currentRenderedImage {
