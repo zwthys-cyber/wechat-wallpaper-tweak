@@ -1,0 +1,6 @@
+build/
+*.dylib
+*.dSYM
+.DS_Store
+.gh_token
+*.log

@@ -1,0 +1,81 @@
+# WXChatWallpaper
+
+为 **WeChat 8.0.80（com.tencent.xin）** 移植 Regram / Telegram 风格的聊天壁纸：纯色 / 渐变 / 相册图片，带 **模糊** 与 **动态效果（倾斜视差）**，可一键应用到所有聊天。
+
+> 本仓库不包含微信 IPA，也不修改微信本体，只产出一个可被 TrollFools 注入的 `WXChatWallpaper.dylib`。
+> 仅用于已安装 TrollStore 的越权环境 / 自用研究。
+
+## 功能
+
+- 设置 → 通用 → 聊天背景 → 新增「聊天壁纸」按钮
+- 设置颜色：20 个纯色 + 10 个渐变，支持系统取色器自定义颜色
+- 从图库中选择：PHPicker 选图，自动压到 2048px
+- 全屏预览：
+  - 左右滑动预览更多壁纸
+  - 「模糊」开关：半径 30 的实时模糊，带交叉淡入
+  - 「动态效果」开关：`UIInterpolatingMotionEffect`（±32pt + 外扩 44pt 防露边）
+  - 「应用于所有聊天」
+  - 分享当前壁纸
+  - 预览内带微信风格示例气泡与时间（对应参考图二）
+- 应用到聊天：所有 `BaseMsgContentViewController` 聊天页背景被替换/覆盖，支持自动刷新
+- 备用入口：微信内 **三指长按 1 秒** 打开聊天壁纸
+- 诊断日志：壁纸页「编辑 → 诊断日志」，可直接分享
+
+## 不包含
+
+- 参考图一里那 9 张 Telegram 官方预设壁纸（服务端资源，仓库中不存在）。按需求改为纯色 / 渐变色板。
+- 每个聊天独立壁纸（当前是全局应用；后续可加）
+- 真正的聊天气泡皮肤替换（预览里的气泡只是示意，不改聊天页气泡）
+
+## 安装
+
+1. 从 GitHub Actions 最新一次成功的 `build` 下载 artifact **WXChatWallpaper-dylib**
+2. 解压得到 `WXChatWallpaper.dylib`
+3. 打开 **TrollFools** → 选择微信 → 注入 / Inject → 选择该 dylib → 应用
+4. 重启微信
+5. 进入 **设置 → 通用 → 聊天背景**，底部会出现绿色「聊天壁纸」按钮
+6. 如果按钮没出现：在微信任意界面 **三指长按 1 秒**
+
+## 构建
+
+GitHub Actions（macOS runner）自动执行：
+
+```bash
+bash scripts/build.sh
+```
+
+本地产物：`build/WXChatWallpaper.dylib`。
+
+## 调试
+
+日志路径（微信沙盒内）：
+
+```
+Library/Caches/WXChatWallpaper.log
+```
+
+壁纸页右上角「编辑 → 诊断日志」可以直接分享出来。日志包含：
+- 挂钩安装情况
+- 每个聊天页的视图层级（类名 / frame / 背景透明度）
+- 注入与壁纸保存结果
+
+## 已知限制 / 待验证
+
+- 不同微信子类（公众号会话、折叠聊天等）可能不继承 `BaseMsgContentViewController` 的 `viewDidLoad` 调用链，需要看日志补钩子
+- 某些系统/主题下微信原生背景视图可能仍覆盖壁纸，需要根据日志里的视图层级补充隐藏规则
+- 「应用到所有聊天」是全局壁纸，不是每聊天一份
+- 仅适配 arm64 / iOS 15+ / 微信 8.0.80
+
+## 结构
+
+```
+Sources/
+  WXCommon.*                       日志、图像、swizzle 工具
+  WXWallpaperConfig.*              壁纸持久化（Application Support + NSUserDefaults）
+  WXWallpaperItem.*                纯色/渐变色板
+  WXWallpaperViews.*               聊天背景视图、开关、预览气泡、分页
+  WXWallpaperGalleryViewController.*  图一对应界面
+  WXColorPickerViewController.*    设置颜色
+  WXWallpaperPreviewViewController.*  图二对应界面
+  WXHooks.m                        运行时挂钩与入口
+```
