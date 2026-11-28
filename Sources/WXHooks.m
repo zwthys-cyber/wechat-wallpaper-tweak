@@ -2,6 +2,7 @@
 #import "WXWallpaperConfig.h"
 #import "WXWallpaperViews.h"
 #import "WXWallpaperGalleryViewController.h"
+#import "WXMessageBubbleHook.h"
 
 static const NSInteger WXWallpaperBackgroundTag = 0x57585742; // 'WXWB'
 static const NSInteger WXSettingsButtonTag = 0x57585753;      // 'WXWS'
@@ -604,6 +605,8 @@ static void WXInstallHooks(void) {
     } else {
         WXLog(@"未找到 WCSetBackgroundViewController（第 %ld 次）", (long)WXHookAttempt);
     }
+
+    WXInstallMessageBubbleHooks();
 
     if (!allReady && WXHookAttempt < 10) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

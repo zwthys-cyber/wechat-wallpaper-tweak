@@ -4,6 +4,7 @@
 #import "WXWallpaperConfig.h"
 #import "WXWallpaperItem.h"
 #import "WXCommon.h"
+#import "WXMessageBubbleHook.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface WXWallpaperGalleryViewController () <PHPickerViewControllerDelegate>
@@ -266,7 +267,7 @@
 
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:nil
+                                                                  message:@"气泡内的 ✓ 表示消息已发送；微信个人号不提供对方已读回执。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前壁纸"
@@ -274,6 +275,20 @@
                                             handler:^(UIAlertAction *action) {
         [weakSelf confirmClear];
     }]];
+    BOOL infoEnabled = WXMessageBubbleInfoEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(infoEnabled ? @"关闭气泡内时间/状态" : @"开启气泡内时间/状态")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+        WXSetMessageBubbleInfoEnabled(!infoEnabled);
+    }]];
+    if (infoEnabled) {
+        BOOL alwaysCheck = WXMessageBubbleAlwaysCheckEnabled();
+        [sheet addAction:[UIAlertAction actionWithTitle:(alwaysCheck ? @"气泡状态：切换为真实发送状态" : @"气泡状态：切换为始终 ✓（仿 Telegram）")
+                                                  style:UIAlertActionStyleDefault
+                                                handler:^(UIAlertAction *action) {
+            WXSetMessageBubbleAlwaysCheckEnabled(!alwaysCheck);
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:@"诊断日志"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
