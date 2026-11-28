@@ -621,6 +621,7 @@ __attribute__((constructor)) static void WXChatWallpaperLoad(void) {
             NSLog(@"[WXChatWallpaper] skipped in %@", bundleIdentifier);
             return;
         }
+        WXInstallCrashLogger();
         WXLog(@"===== WXChatWallpaper %@ loaded =====", WXWallpaperVersion());
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             WXInstallHooks();

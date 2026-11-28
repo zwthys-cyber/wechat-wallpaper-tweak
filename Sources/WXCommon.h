@@ -15,6 +15,7 @@ FOUNDATION_EXPORT UIColor *WXColorFromHex(NSString *hex);
 FOUNDATION_EXPORT BOOL WXIsDarkInterface(void);
 
 FOUNDATION_EXPORT void WXLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
+FOUNDATION_EXPORT void WXInstallCrashLogger(void);
 FOUNDATION_EXPORT void WXLogException(NSException *exception, NSString *context);
 
 FOUNDATION_EXPORT UIImage * _Nullable WXDownscaleImage(UIImage *image, CGFloat maxDimension);

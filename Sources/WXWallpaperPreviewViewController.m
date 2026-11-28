@@ -227,15 +227,30 @@
 }
 
 - (void)toggleMotion {
-    self.motionEnabled = !self.motionEnabled;
-    [self updateControlState];
-    WXWallpaperPageView *page = self.pages[self.selectedIndex];
-    [page setMotionEnabled:self.motionEnabled];
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
+    WXLog(@"toggleMotion begin, current=%d", self.motionEnabled);
+    @try {
+        self.motionEnabled = !self.motionEnabled;
+        [self updateControlState];
+        WXLog(@"toggleMotion control state done, enabled=%d", self.motionEnabled);
+        WXWallpaperPageView *page = self.pages[self.selectedIndex];
+        WXLog(@"toggleMotion page=%@", NSStringFromClass(page.class));
+        [page setMotionEnabled:self.motionEnabled];
+        WXLog(@"toggleMotion page setMotionEnabled done");
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+        [haptic impactOccurred];
+        WXLog(@"toggleMotion haptic done");
 
-    if (self.motionEnabled && UIAccessibilityIsReduceMotionEnabled()) {
-        [self showToast:@"系统已开启“减弱动态效果”，倾斜效果可能无效"];
+        if (self.motionEnabled && UIAccessibilityIsReduceMotionEnabled()) {
+            [self showToast:@"系统已开启“减弱动态效果”，倾斜效果可能无效"];
+        }
+        WXLog(@"toggleMotion end");
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"toggleMotion");
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"动态效果出错"
+                                                                       message:exception.reason ?: @"未知错误"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:alert animated:YES completion:nil];
     }
 }
 

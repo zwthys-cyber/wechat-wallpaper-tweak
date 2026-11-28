@@ -12,6 +12,7 @@
 @property (nonatomic, assign) NSUInteger generation;
 @property (nonatomic, strong, nullable) CMMotionManager *motionManager;
 @property (nonatomic, assign) CGPoint motionOffset;
+@property (nonatomic, strong, nullable) NSOperationQueue *motionQueue;
 @property (nonatomic, assign) BOOL didLogMotionUnavailable;
 @end
 
@@ -88,10 +89,15 @@
         return;
     }
     _motionEnabled = enabled;
+    WXLog(@"聊天背景 setMotionEnabled=%d", enabled);
     if (enabled) {
-        if (self.window != nil) {
-            [self startMotionUpdates];
-        }
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf != nil && strongSelf.motionEnabled && strongSelf.window != nil) {
+                [strongSelf startMotionUpdates];
+            }
+        });
     } else {
         [self stopMotionUpdates];
         [UIView animateWithDuration:0.2 animations:^{
@@ -114,32 +120,46 @@
         return;
     }
     manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    NSOperationQueue *queue = [[NSOperationQueue alloc] init];
+    queue.maxConcurrentOperationCount = 1;
+    queue.qualityOfService = NSQualityOfServiceUserInteractive;
+    self.motionQueue = queue;
     self.motionManager = manager;
     __weak typeof(self) weakSelf = self;
-    [manager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
-                                withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf == nil || !strongSelf.motionEnabled) {
-            return;
-        }
-        if (motion == nil) {
-            if (error != nil) {
-                WXLog(@"deviceMotion 更新失败: %@", error);
+    WXLog(@"聊天背景动态效果 startDeviceMotionUpdates");
+    @try {
+        [manager startDeviceMotionUpdatesToQueue:queue
+                                    withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
+            if (motion == nil) {
+                if (error != nil) {
+                    WXLog(@"deviceMotion 更新失败: %@", error);
+                }
+                return;
             }
-            return;
-        }
-        CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
-        [strongSelf updateMotionOffset:target];
-    }];
-    WXLog(@"动态效果已启动");
+            CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (strongSelf != nil && strongSelf.motionEnabled) {
+                    [strongSelf updateMotionOffset:target];
+                }
+            });
+        }];
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"startDeviceMotionUpdates (background)");
+        self.motionManager = nil;
+        self.motionQueue = nil;
+        return;
+    }
+    WXLog(@"聊天背景动态效果已启动");
 }
 
 - (void)stopMotionUpdates {
     if (self.motionManager != nil) {
         [self.motionManager stopDeviceMotionUpdates];
         self.motionManager = nil;
-        WXLog(@"动态效果已停止");
+        WXLog(@"聊天背景动态效果已停止");
     }
+    self.motionQueue = nil;
     self.motionOffset = CGPointZero;
 }
 
@@ -373,6 +393,7 @@
 @property (nonatomic, assign) BOOL blurRequested;
 @property (nonatomic, strong, nullable) CMMotionManager *motionManager;
 @property (nonatomic, assign) CGPoint motionOffset;
+@property (nonatomic, strong, nullable) NSOperationQueue *motionQueue;
 @property (nonatomic, assign) BOOL didLogMotionUnavailable;
 @end
 
@@ -517,20 +538,24 @@
         return;
     }
     self.motionEnabled = enabled;
+    WXLog(@"预览页 setMotionEnabled=%d", enabled);
     if (enabled) {
-        if (self.window != nil) {
-            [self startMotionUpdates];
-        }
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (strongSelf != nil && strongSelf.motionEnabled && strongSelf.window != nil) {
+                [strongSelf startMotionUpdates];
+            }
+        });
     } else {
         [self stopMotionUpdates];
     }
-    [UIView animateWithDuration:0.2 animations:^{
-        if (!self.motionEnabled) {
+    if (!self.motionEnabled) {
+        [UIView animateWithDuration:0.2 animations:^{
             self.motionContainer.transform = CGAffineTransformIdentity;
-        }
-        [self setNeedsLayout];
-        [self layoutIfNeeded];
-    }];
+        }];
+    }
+    [self setNeedsLayout];
 }
 
 - (void)startMotionUpdates {
@@ -546,30 +571,46 @@
         return;
     }
     manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    NSOperationQueue *queue = [[NSOperationQueue alloc] init];
+    queue.maxConcurrentOperationCount = 1;
+    queue.qualityOfService = NSQualityOfServiceUserInteractive;
+    self.motionQueue = queue;
     self.motionManager = manager;
     __weak typeof(self) weakSelf = self;
-    [manager startDeviceMotionUpdatesToQueue:[NSOperationQueue mainQueue]
-                                withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
-        __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (strongSelf == nil || !strongSelf.motionEnabled) {
-            return;
-        }
-        if (motion == nil) {
-            if (error != nil) {
-                WXLog(@"预览 deviceMotion 更新失败: %@", error);
+    WXLog(@"预览动态效果 startDeviceMotionUpdates");
+    @try {
+        [manager startDeviceMotionUpdatesToQueue:queue
+                                    withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
+            if (motion == nil) {
+                if (error != nil) {
+                    WXLog(@"预览 deviceMotion 更新失败: %@", error);
+                }
+                return;
             }
-            return;
-        }
-        CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
-        [strongSelf updateMotionOffset:target];
-    }];
+            CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                __strong typeof(weakSelf) strongSelf = weakSelf;
+                if (strongSelf != nil && strongSelf.motionEnabled) {
+                    [strongSelf updateMotionOffset:target];
+                }
+            });
+        }];
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"startDeviceMotionUpdates (preview)");
+        self.motionManager = nil;
+        self.motionQueue = nil;
+        return;
+    }
+    WXLog(@"预览动态效果已启动");
 }
 
 - (void)stopMotionUpdates {
     if (self.motionManager != nil) {
         [self.motionManager stopDeviceMotionUpdates];
         self.motionManager = nil;
+        WXLog(@"预览动态效果已停止");
     }
+    self.motionQueue = nil;
     self.motionOffset = CGPointZero;
 }
 

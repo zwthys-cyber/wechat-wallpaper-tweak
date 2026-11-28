@@ -1,11 +1,18 @@
 #import "WXCommon.h"
 #include <stdarg.h>
 #include <sys/stat.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <limits.h>
+#include <string.h>
+#include <stdio.h>
 
 NSNotificationName const WXWallpaperConfigDidChangeNotification = @"WXWallpaperConfigDidChangeNotification";
 
 NSString *WXWallpaperVersion(void) {
-    return @"0.1.2";
+    return @"0.1.3";
 }
 
 NSString *WXWallpaperLogPath(void) {
@@ -74,6 +81,43 @@ void WXLog(NSString *format, ...) {
 
 void WXLogException(NSException *exception, NSString *context) {
     WXLog(@"EXCEPTION %@: %@ | reason=%@ | stack=%@", context ?: @"", exception.name ?: @"", exception.reason ?: @"", exception.callStackSymbols ?: @[]);
+}
+
+#pragma mark - Crash logger
+
+static char WXCrashLogPathBuffer[PATH_MAX];
+
+static void WXUncaughtExceptionHandler(NSException *exception) {
+    WXLogException(exception, @"UNCAUGHT EXCEPTION");
+}
+
+static void WXSignalHandler(int signalNumber) {
+    char header[160];
+    snprintf(header, sizeof(header), "\n===== CRASH SIGNAL %d =====\n", signalNumber);
+    int fd = open(WXCrashLogPathBuffer, O_WRONLY | O_CREAT | O_APPEND, 0644);
+    if (fd >= 0) {
+        ssize_t ignored = write(fd, header, strlen(header));
+        (void)ignored;
+        void *frames[128];
+        int frameCount = backtrace(frames, 128);
+        backtrace_symbols_fd(frames, frameCount, fd);
+        close(fd);
+    }
+    signal(signalNumber, SIG_DFL);
+    raise(signalNumber);
+}
+
+void WXInstallCrashLogger(void) {
+    NSString *path = WXWallpaperLogPath();
+    const char *fsPath = path.fileSystemRepresentation;
+    if (fsPath != NULL) {
+        strlcpy(WXCrashLogPathBuffer, fsPath, sizeof(WXCrashLogPathBuffer));
+    }
+    NSSetUncaughtExceptionHandler(&WXUncaughtExceptionHandler);
+    int signals[] = { SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGTRAP };
+    for (size_t i = 0; i < sizeof(signals) / sizeof(signals[0]); i++) {
+        signal(signals[i], WXSignalHandler);
+    }
 }
 
 UIColor *WXColorFromHex(NSString *hex) {
