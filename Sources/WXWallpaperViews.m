@@ -112,31 +112,31 @@
         return;
     }
     CMMotionManager *manager = [[CMMotionManager alloc] init];
-    if (!manager.isDeviceMotionAvailable) {
+    if (!manager.isAccelerometerAvailable) {
         if (!self.didLogMotionUnavailable) {
             self.didLogMotionUnavailable = YES;
-            WXLog(@"deviceMotion 不可用，动态效果不会移动");
+            WXLog(@"accelerometer 不可用，动态效果不会移动");
         }
         return;
     }
-    manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    manager.accelerometerUpdateInterval = 1.0 / 30.0;
     NSOperationQueue *queue = [[NSOperationQueue alloc] init];
     queue.maxConcurrentOperationCount = 1;
     queue.qualityOfService = NSQualityOfServiceUserInteractive;
     self.motionQueue = queue;
     self.motionManager = manager;
     __weak typeof(self) weakSelf = self;
-    WXLog(@"聊天背景动态效果 startDeviceMotionUpdates");
+    WXLog(@"聊天背景动态效果 startAccelerometerUpdates");
     @try {
-        [manager startDeviceMotionUpdatesToQueue:queue
-                                    withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
-            if (motion == nil) {
+        [manager startAccelerometerUpdatesToQueue:queue
+                                      withHandler:^(CMAccelerometerData * _Nullable accelerometer, NSError * _Nullable error) {
+            if (accelerometer == nil) {
                 if (error != nil) {
-                    WXLog(@"deviceMotion 更新失败: %@", error);
+                    WXLog(@"accelerometer 更新失败: %@", error);
                 }
                 return;
             }
-            CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+            CGPoint target = CGPointMake(-accelerometer.acceleration.x * 36.0, accelerometer.acceleration.y * 36.0);
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (strongSelf != nil && strongSelf.motionEnabled) {
@@ -145,7 +145,7 @@
             });
         }];
     } @catch (NSException *exception) {
-        WXLogException(exception, @"startDeviceMotionUpdates (background)");
+        WXLogException(exception, @"startAccelerometerUpdates (background)");
         self.motionManager = nil;
         self.motionQueue = nil;
         return;
@@ -155,7 +155,7 @@
 
 - (void)stopMotionUpdates {
     if (self.motionManager != nil) {
-        [self.motionManager stopDeviceMotionUpdates];
+        [self.motionManager stopAccelerometerUpdates];
         self.motionManager = nil;
         WXLog(@"聊天背景动态效果已停止");
     }
@@ -563,31 +563,31 @@
         return;
     }
     CMMotionManager *manager = [[CMMotionManager alloc] init];
-    if (!manager.isDeviceMotionAvailable) {
+    if (!manager.isAccelerometerAvailable) {
         if (!self.didLogMotionUnavailable) {
             self.didLogMotionUnavailable = YES;
-            WXLog(@"deviceMotion 不可用，预览动态效果不会移动");
+            WXLog(@"accelerometer 不可用，预览动态效果不会移动");
         }
         return;
     }
-    manager.deviceMotionUpdateInterval = 1.0 / 30.0;
+    manager.accelerometerUpdateInterval = 1.0 / 30.0;
     NSOperationQueue *queue = [[NSOperationQueue alloc] init];
     queue.maxConcurrentOperationCount = 1;
     queue.qualityOfService = NSQualityOfServiceUserInteractive;
     self.motionQueue = queue;
     self.motionManager = manager;
     __weak typeof(self) weakSelf = self;
-    WXLog(@"预览动态效果 startDeviceMotionUpdates");
+    WXLog(@"预览动态效果 startAccelerometerUpdates");
     @try {
-        [manager startDeviceMotionUpdatesToQueue:queue
-                                    withHandler:^(CMDeviceMotion * _Nullable motion, NSError * _Nullable error) {
-            if (motion == nil) {
+        [manager startAccelerometerUpdatesToQueue:queue
+                                      withHandler:^(CMAccelerometerData * _Nullable accelerometer, NSError * _Nullable error) {
+            if (accelerometer == nil) {
                 if (error != nil) {
-                    WXLog(@"预览 deviceMotion 更新失败: %@", error);
+                    WXLog(@"预览 accelerometer 更新失败: %@", error);
                 }
                 return;
             }
-            CGPoint target = CGPointMake(-motion.gravity.x * 36.0, motion.gravity.y * 36.0);
+            CGPoint target = CGPointMake(-accelerometer.acceleration.x * 36.0, accelerometer.acceleration.y * 36.0);
             dispatch_async(dispatch_get_main_queue(), ^{
                 __strong typeof(weakSelf) strongSelf = weakSelf;
                 if (strongSelf != nil && strongSelf.motionEnabled) {
@@ -596,7 +596,7 @@
             });
         }];
     } @catch (NSException *exception) {
-        WXLogException(exception, @"startDeviceMotionUpdates (preview)");
+        WXLogException(exception, @"startAccelerometerUpdates (preview)");
         self.motionManager = nil;
         self.motionQueue = nil;
         return;
@@ -606,7 +606,7 @@
 
 - (void)stopMotionUpdates {
     if (self.motionManager != nil) {
-        [self.motionManager stopDeviceMotionUpdates];
+        [self.motionManager stopAccelerometerUpdates];
         self.motionManager = nil;
         WXLog(@"预览动态效果已停止");
     }
