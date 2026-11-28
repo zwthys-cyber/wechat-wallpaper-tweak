@@ -37,6 +37,34 @@ static WXVoidBOOLIMP WXOriginalBackgroundViewDidAppear = NULL;
 
 static const void *WXNativeStateKey = &WXNativeStateKey;
 
+static void WXApplyChatBackground(UIViewController *controller);
+
+static NSHashTable<UIViewController *> *WXTrackedChatControllers(void) {
+    static NSHashTable<UIViewController *> *controllers = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        controllers = [NSHashTable weakObjectsHashTable];
+    });
+    return controllers;
+}
+
+static void WXWallpaperConfigDidChange(NSNotification *notification) {
+    void (^apply)(void) = ^{
+        for (UIViewController *controller in WXTrackedChatControllers().allObjects) {
+            @try {
+                WXApplyChatBackground(controller);
+            } @catch (NSException *exception) {
+                WXLogException(exception, @"refresh tracked chat controller");
+            }
+        }
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_async(dispatch_get_main_queue(), apply);
+    }
+}
+
 #pragma mark - View lookup
 
 static UIView *WXFindTableInView(UIView *root) {
@@ -198,6 +226,7 @@ static void WXApplyChatBackground(UIViewController *controller) {
     if (controller == nil || controller.view == nil || !controller.isViewLoaded) {
         return;
     }
+    [WXTrackedChatControllers() addObject:controller];
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     WXWallpaperBackgroundView *backgroundView = (WXWallpaperBackgroundView *)[controller.view viewWithTag:WXWallpaperBackgroundTag];
 
@@ -506,6 +535,16 @@ static NSInteger WXHookAttempt = 0;
 static void WXInstallHooks(void) {
     WXHookAttempt++;
     BOOL allReady = YES;
+
+    static dispatch_once_t observerOnce;
+    dispatch_once(&observerOnce, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:WXWallpaperConfigDidChangeNotification
+                                                          object:nil
+                                                           queue:[NSOperationQueue mainQueue]
+                                                      usingBlock:^(NSNotification *note) {
+            WXWallpaperConfigDidChange(note);
+        }];
+    });
 
     Class chatClass = NSClassFromString(@"BaseMsgContentViewController");
     if (chatClass != Nil) {
