@@ -534,10 +534,10 @@
 }
 
 - (void)setMotionEnabled:(BOOL)enabled {
-    if (self.motionEnabled == enabled) {
+    if (_motionEnabled == enabled) {
         return;
     }
-    self.motionEnabled = enabled;
+    _motionEnabled = enabled;
     WXLog(@"预览页 setMotionEnabled=%d", enabled);
     if (enabled) {
         __weak typeof(self) weakSelf = self;
