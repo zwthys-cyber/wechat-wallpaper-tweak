@@ -11,12 +11,19 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 - (BOOL)isShowSendFailView;
 - (BOOL)isShowSendingView;
 - (void)setViewModel:(id)viewModel;
+- (NSAttributedString *)contentText;
+- (NSAttributedString *)originContentText;
+- (UIFont *)contentTextFont;
+- (CGFloat)labelWidth;
+- (void)resetLayoutCache;
 @end
 
 static NSString * const WXMessageBubbleInfoKey = @"WXChatWallpaper.bubbleInfoEnabled";
 static NSString * const WXMessageBubbleStatusModeKey = @"WXChatWallpaper.bubbleStatusMode";
 static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBubbles";
 static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
+static NSString * const WXTextTimeAttributeName = @"WXChatWallpaperTimeSuffix";
+static const BOOL WXUseTextTimeLayout = YES;
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
 
@@ -160,6 +167,287 @@ static NSString *WXStatusText(id viewModel, BOOL sender, BOOL replied) {
         default:
             return @"✓";
     }
+}
+
+
+#pragma mark - Reply map (conversation)
+
+static NSMutableDictionary<NSString *, NSNumber *> *WXConversationIncomingMap(void) {
+    static NSMutableDictionary<NSString *, NSNumber *> *map = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        map = [NSMutableDictionary dictionary];
+    });
+    return map;
+}
+
+static NSString *WXConversationKeyForMessage(id message, BOOL sender) {
+    NSString *from = nil;
+    NSString *to = nil;
+    @try {
+        id value = [message valueForKey:@"m_nsFromUsr"];
+        if ([value isKindOfClass:[NSString class]]) {
+            from = value;
+        }
+        value = [message valueForKey:@"m_nsToUsr"];
+        if ([value isKindOfClass:[NSString class]]) {
+            to = value;
+        }
+    } @catch (__unused NSException *exception) {
+    }
+    NSString *key = sender ? to : from;
+    if (key.length == 0) {
+        key = sender ? from : to;
+    }
+    return key.length > 0 ? key : @"";
+}
+
+static NSTimeInterval WXLatestIncomingForKey(NSString *key) {
+    if (key.length == 0) {
+        return 0.0;
+    }
+    @synchronized (WXConversationIncomingMap()) {
+        NSNumber *value = [WXConversationIncomingMap() objectForKey:key];
+        return value != nil ? value.doubleValue : 0.0;
+    }
+}
+
+static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp) {
+    if (key.length == 0 || timestamp <= 0.0) {
+        return;
+    }
+    BOOL increased = NO;
+    @synchronized (WXConversationIncomingMap()) {
+        NSNumber *value = [WXConversationIncomingMap() objectForKey:key];
+        if (value == nil || timestamp > value.doubleValue) {
+            [WXConversationIncomingMap() setObject:@(timestamp) forKey:key];
+            increased = YES;
+        }
+    }
+    if (increased) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            WXRefreshMessageBubbleLabels();
+        });
+    }
+}
+
+#pragma mark - Attributed time suffix
+
+static void WXMeasureTextLines(NSAttributedString *text, CGFloat maxWidth, CGFloat *maxLine, CGFloat *lastLine) {
+    *maxLine = 0.0;
+    *lastLine = 0.0;
+    if (text.length == 0 || maxWidth <= 0.0) {
+        return;
+    }
+    NSTextStorage *storage = [[NSTextStorage alloc] initWithAttributedString:text];
+    NSLayoutManager *layoutManager = [[NSLayoutManager alloc] init];
+    NSTextContainer *container = [[NSTextContainer alloc] initWithSize:CGSizeMake(maxWidth, CGFLOAT_MAX)];
+    container.lineFragmentPadding = 0.0;
+    container.maximumNumberOfLines = 0;
+    container.lineBreakMode = NSLineBreakByWordWrapping;
+    [layoutManager addTextContainer:container];
+    [storage addLayoutManager:layoutManager];
+    [layoutManager ensureLayoutForTextContainer:container];
+    NSRange glyphRange = [layoutManager glyphRangeForTextContainer:container];
+    __block CGFloat maxW = 0.0;
+    __block CGFloat lastW = 0.0;
+    [layoutManager enumerateLineFragmentsForGlyphRange:glyphRange
+                                            usingBlock:^(CGRect rect, CGRect usedRect, NSTextContainer * _Nonnull textContainer, NSRange glyphRange, BOOL * _Nonnull stop) {
+        maxW = MAX(maxW, CGRectGetWidth(usedRect));
+        lastW = CGRectGetWidth(usedRect);
+    }];
+    *maxLine = ceil(maxW);
+    *lastLine = ceil(lastW);
+}
+
+static NSRange WXTimeMarkerRange(NSAttributedString *text) {
+    __block NSRange result = NSMakeRange(NSNotFound, 0);
+    [text enumerateAttribute:WXTextTimeAttributeName
+                     inRange:NSMakeRange(0, text.length)
+                     options:0
+                  usingBlock:^(id _Nullable value, NSRange range, BOOL * _Nonnull stop) {
+        if (value != nil) {
+            result = range;
+            *stop = YES;
+        }
+    }];
+    return result;
+}
+
+static NSMutableParagraphStyle *WXParagraphStyleWithRightTab(NSParagraphStyle *base, CGFloat location) {
+    NSMutableParagraphStyle *style = base != nil ? [base mutableCopy] : [[NSMutableParagraphStyle alloc] init];
+    if (location > 1.0) {
+        style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:location options:@{}]];
+        style.defaultTabInterval = location;
+    }
+    return style;
+}
+
+static BOOL WXBuildingTimeText = NO;
+
+static NSAttributedString *WXAttributedTextWithTime(id viewModel, NSAttributedString *original) {
+    if (![original isKindOfClass:[NSAttributedString class]] || original.length == 0) {
+        return original;
+    }
+    if (!WXMessageBubbleInfoEnabled()) {
+        return original;
+    }
+    if (WXBuildingTimeText) {
+        return original;
+    }
+    WXBuildingTimeText = YES;
+
+    NSAttributedString *result = original;
+    @try {
+        id message = nil;
+        if ([viewModel respondsToSelector:@selector(messageWrap)]) {
+            message = [viewModel messageWrap];
+        }
+        BOOL sender = NO;
+        if ([viewModel respondsToSelector:@selector(isSender)]) {
+            sender = [viewModel isSender];
+        }
+        NSTimeInterval timestamp = message != nil ? WXMessageTimestamp(message) : 0.0;
+        if (message == nil || timestamp <= 0.0) {
+            WXBuildingTimeText = NO;
+            return original;
+        }
+
+        NSString *key = WXConversationKeyForMessage(message, sender);
+        if (!sender) {
+            WXNoteIncomingForKey(key, timestamp);
+        }
+        NSTimeInterval latestIncoming = WXLatestIncomingForKey(key);
+        BOOL replied = sender && latestIncoming > timestamp;
+        NSString *status = WXStatusText(viewModel, sender, replied);
+        NSString *timeText = WXFormatTime(timestamp);
+        NSString *timeAndStatus = status.length > 0
+            ? [NSString stringWithFormat:@"%@ %@", timeText, status]
+            : timeText;
+
+        UIFont *baseFont = nil;
+        if ([viewModel respondsToSelector:@selector(contentTextFont)]) {
+            baseFont = [viewModel contentTextFont];
+        }
+        if (![baseFont isKindOfClass:[UIFont class]]) {
+            baseFont = [original attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL];
+        }
+        if (![baseFont isKindOfClass:[UIFont class]]) {
+            baseFont = [UIFont systemFontOfSize:17.0];
+        }
+        CGFloat timePointSize = MAX(9.0, round(baseFont.pointSize * 0.66));
+        UIFont *timeFont = [baseFont fontWithSize:timePointSize] ?: [UIFont systemFontOfSize:timePointSize];
+        UIColor *timeColor = [UIColor colorWithWhite:0.45 alpha:1.0];
+        NSDictionary<NSAttributedStringKey, id> *timeAttributes = @{
+            NSFontAttributeName: timeFont,
+            NSForegroundColorAttributeName: timeColor,
+        };
+
+        CGFloat maxWidth = 0.0;
+        if ([viewModel respondsToSelector:@selector(labelWidth)]) {
+            maxWidth = [viewModel labelWidth];
+        }
+        CGFloat screenWidth = [UIScreen mainScreen].bounds.size.width;
+        if (!(maxWidth > 0.0)) {
+            maxWidth = screenWidth * 0.72;
+        }
+        maxWidth = MIN(maxWidth, screenWidth * 0.80);
+
+        CGFloat timeWidth = ceil([timeAndStatus sizeWithAttributes:timeAttributes].width);
+        CGFloat gap = 4.0;
+
+        // If an earlier getter already appended the time, restyle its range.
+        NSRange markerRange = WXTimeMarkerRange(original);
+        NSString *tabSuffix = [NSString stringWithFormat:@"\t%@", timeAndStatus];
+        NSRange suffixRange = [original.string rangeOfString:tabSuffix options:NSBackwardsSearch];
+        if (markerRange.location == NSNotFound && suffixRange.location != NSNotFound) {
+            markerRange = suffixRange;
+        }
+        if (markerRange.location != NSNotFound) {
+            NSMutableAttributedString *styled = [original mutableCopy];
+            [styled addAttributes:timeAttributes range:markerRange];
+            [styled addAttribute:WXTextTimeAttributeName value:@YES range:markerRange];
+            NSParagraphStyle *baseStyle = [styled attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+            CGFloat tabLocation = MAX(MAX(markerRange.location > 0 ? 0.0 : 0.0, 0.0), 0.0);
+            // Keep the existing paragraph tab stops; only restyle the time run.
+            (void)baseStyle;
+            (void)tabLocation;
+            result = styled;
+            WXBuildingTimeText = NO;
+            return result;
+        }
+
+        CGFloat maxLine = 0.0;
+        CGFloat lastLine = 0.0;
+        WXMeasureTextLines(original, maxWidth, &maxLine, &lastLine);
+
+        CGFloat tabLocation = 0.0;
+        if (maxLine > 0.0) {
+            if (lastLine + gap + timeWidth <= maxLine) {
+                tabLocation = maxLine;
+            } else if (lastLine + gap + timeWidth <= maxWidth) {
+                tabLocation = lastLine + gap + timeWidth;
+            } else {
+                tabLocation = MAX(maxLine, timeWidth);
+            }
+        } else {
+            tabLocation = timeWidth + gap;
+        }
+
+        NSParagraphStyle *baseStyle = [original attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        NSMutableParagraphStyle *paragraphStyle = WXParagraphStyleWithRightTab(baseStyle, tabLocation);
+        NSString *suffix = tabLocation > 1.0
+            ? [NSString stringWithFormat:@"\t%@", timeAndStatus]
+            : [NSString stringWithFormat:@" %@", timeAndStatus];
+        NSMutableAttributedString *mutable = [original mutableCopy];
+        NSRange addedRange = NSMakeRange(mutable.length, suffix.length);
+        [mutable appendAttributedString:[[NSAttributedString alloc] initWithString:suffix attributes:timeAttributes]];
+        [mutable addAttribute:WXTextTimeAttributeName value:@YES range:addedRange];
+        [mutable addAttribute:NSParagraphStyleAttributeName value:paragraphStyle range:NSMakeRange(0, mutable.length)];
+
+        result = mutable;
+
+        static NSInteger logCount = 0;
+        if (logCount < 6) {
+            logCount++;
+            WXLog(@"文本时间布局: maxWidth=%.1f maxLine=%.1f lastLine=%.1f timeWidth=%.1f tab=%.1f status=%@ font=%.1f len=%lu",
+                  maxWidth, maxLine, lastLine, timeWidth, tabLocation, status, timePointSize, (unsigned long)mutable.length);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WXAttributedTextWithTime");
+    }
+
+    WXBuildingTimeText = NO;
+    return result;
+}
+
+static NSAttributedString *(*WXOriginalContentText)(id, SEL) = NULL;
+static NSAttributedString *(*WXOriginalOriginContentText)(id, SEL) = NULL;
+
+static NSAttributedString *WXContentTextHook(id self, SEL _cmd) {
+    NSAttributedString *original = WXOriginalContentText != NULL ? WXOriginalContentText(self, _cmd) : nil;
+    if (![original isKindOfClass:[NSAttributedString class]]) {
+        return original;
+    }
+    @try {
+        return WXAttributedTextWithTime(self, original);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"TextMessageViewModel contentText hook");
+    }
+    return original;
+}
+
+static NSAttributedString *WXOriginContentTextHook(id self, SEL _cmd) {
+    NSAttributedString *original = WXOriginalOriginContentText != NULL ? WXOriginalOriginContentText(self, _cmd) : nil;
+    if (![original isKindOfClass:[NSAttributedString class]]) {
+        return original;
+    }
+    @try {
+        return WXAttributedTextWithTime(self, original);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"TextMessageViewModel originContentText hook");
+    }
+    return original;
 }
 
 static void WXRemoveTimeLabel(UIView *cellView) {
@@ -411,6 +699,10 @@ static void WXUpdateTimeLabelForCell(id cell) {
     UITableView *tableView = WXTableViewForCell(cell);
     if (!sender) {
         WXNoteIncomingTimestamp(tableView, timestamp);
+        WXNoteIncomingForKey(WXConversationKeyForMessage(message, sender), timestamp);
+    }
+    if (WXUseTextTimeLayout) {
+        return;
     }
     NSTimeInterval latestIncoming = WXLatestIncomingTimestamp(tableView);
     BOOL replied = sender && latestIncoming > timestamp;
@@ -540,6 +832,11 @@ void WXInstallMessageBubbleHooks(void) {
     }
     WXSwizzleInstanceMethod(cellClass, @selector(setViewModel:), (IMP)WXCellSetViewModel, (IMP *)&WXOriginalSetViewModel);
     WXSwizzleInstanceMethod(cellClass, @selector(layoutSubviews), (IMP)WXCellLayoutSubviews, (IMP *)&WXOriginalCellLayoutSubviews);
+
+    Class textViewModelClass = NSClassFromString(@"TextMessageViewModel");
+    if (textViewModelClass != Nil) {
+        WXSwizzleInstanceMethod(textViewModelClass, @selector(contentText), (IMP)WXContentTextHook, (IMP *)&WXOriginalContentText);
+    }
     installed = YES;
     dispatch_once(&observerOnce, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:WXMessageBubbleSettingsDidChangeNotification
