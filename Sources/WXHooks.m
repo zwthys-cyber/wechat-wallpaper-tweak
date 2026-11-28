@@ -534,6 +534,7 @@ static NSInteger WXHookAttempt = 0;
 
 static void WXInstallHooks(void) {
     WXHookAttempt++;
+    WXInstallCrashLogger();
     BOOL allReady = YES;
 
     static dispatch_once_t observerOnce;
