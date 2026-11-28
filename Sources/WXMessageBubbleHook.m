@@ -42,11 +42,11 @@ void WXSetMessageBubbleInfoEnabled(BOOL enabled) {
 WXMessageBubbleStatusMode WXMessageBubbleStatusModeValue(void) {
     id value = [[NSUserDefaults standardUserDefaults] objectForKey:WXMessageBubbleStatusModeKey];
     if (value == nil) {
-        return WXMessageBubbleStatusModeDoubleCheck;
+        return WXMessageBubbleStatusModeReplied;
     }
     NSInteger mode = [value integerValue];
-    if (mode < WXMessageBubbleStatusModeReal || mode > WXMessageBubbleStatusModeSingleCheck) {
-        return WXMessageBubbleStatusModeDoubleCheck;
+    if (mode < WXMessageBubbleStatusModeReal || mode > WXMessageBubbleStatusModeReplied) {
+        return WXMessageBubbleStatusModeReplied;
     }
     return (WXMessageBubbleStatusMode)mode;
 }
@@ -137,7 +137,7 @@ static NSString *WXFormatTime(NSTimeInterval timestamp) {
     return [formatter stringFromDate:date];
 }
 
-static NSString *WXStatusText(id viewModel, BOOL sender) {
+static NSString *WXStatusText(id viewModel, BOOL sender, BOOL replied) {
     if (!sender) {
         return @"";
     }
@@ -151,10 +151,11 @@ static NSString *WXStatusText(id viewModel, BOOL sender) {
     } @catch (__unused NSException *exception) {
     }
     switch (WXMessageBubbleStatusModeValue()) {
+        case WXMessageBubbleStatusModeReplied:
+            return replied ? @"✓✓" : @"✓";
         case WXMessageBubbleStatusModeDoubleCheck:
             return @"✓✓";
         case WXMessageBubbleStatusModeSingleCheck:
-            return @"✓";
         case WXMessageBubbleStatusModeReal:
         default:
             return @"✓";
@@ -181,7 +182,64 @@ static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView
 }
 
 
+
+#pragma mark - Reply heuristic
+
+static NSMapTable<UITableView *, NSNumber *> *WXLatestIncomingMap(void) {
+    static NSMapTable<UITableView *, NSNumber *> *map = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        map = [NSMapTable weakToStrongObjectsMapTable];
+    });
+    return map;
+}
+
+static UITableView *WXTableViewForCell(id cell) {
+    if (![cell isKindOfClass:[UIView class]]) {
+        return nil;
+    }
+    UIView *view = (UIView *)cell;
+    while (view != nil) {
+        if ([view isKindOfClass:[UITableView class]]) {
+            return (UITableView *)view;
+        }
+        view = view.superview;
+    }
+    return nil;
+}
+
+static NSTimeInterval WXLatestIncomingTimestamp(UITableView *table) {
+    if (table == nil) {
+        return 0.0;
+    }
+    NSNumber *value = [WXLatestIncomingMap() objectForKey:table];
+    return value != nil ? value.doubleValue : 0.0;
+}
+
+static void WXNoteIncomingTimestamp(UITableView *table, NSTimeInterval timestamp) {
+    if (table == nil || timestamp <= 0.0) {
+        return;
+    }
+    BOOL increased = NO;
+    @synchronized (WXLatestIncomingMap()) {
+        NSNumber *value = [WXLatestIncomingMap() objectForKey:table];
+        if (value == nil || timestamp > value.doubleValue) {
+            [WXLatestIncomingMap() setObject:@(timestamp) forKey:table];
+            increased = YES;
+        }
+    }
+    if (!increased) {
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (UITableViewCell *cell in table.visibleCells) {
+            [cell setNeedsLayout];
+        }
+    });
+}
+
 #pragma mark - Rounded bubble
+
 
 static NSCache<NSString *, UIImage *> *WXBubbleImageCache(void) {
     static NSCache<NSString *, UIImage *> *cache = nil;
@@ -232,12 +290,6 @@ static UIImage *WXBubbleImage(BOOL outgoing, BOOL dark) {
         [path appendPath:tail];
         [fill setFill];
         [path fill];
-        if (!outgoing) {
-            UIColor *border = dark ? [UIColor colorWithWhite:1.0 alpha:0.08] : [UIColor colorWithWhite:0.0 alpha:0.08];
-            [border setStroke];
-            path.lineWidth = 0.5;
-            [path stroke];
-        }
     }];
     CGFloat leftCap = outgoing ? 20.0 : 27.0;
     CGFloat rightCap = outgoing ? 27.0 : 20.0;
@@ -356,13 +408,20 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
 
+    UITableView *tableView = WXTableViewForCell(cell);
+    if (!sender) {
+        WXNoteIncomingTimestamp(tableView, timestamp);
+    }
+    NSTimeInterval latestIncoming = WXLatestIncomingTimestamp(tableView);
+    BOOL replied = sender && latestIncoming > timestamp;
+
     NSString *timeText = WXFormatTime(timestamp);
-    NSString *statusText = WXStatusText(viewModel, sender);
+    NSString *statusText = WXStatusText(viewModel, sender, replied);
     NSString *text = statusText.length > 0 ? [NSString stringWithFormat:@"%@ %@", timeText, statusText] : timeText;
 
     BOOL dark = cellView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    CGFloat rightInset = sender ? 16.0 : 14.0;
-    CGFloat bottomInset = 6.0;
+    CGFloat rightInset = sender ? 18.0 : 16.0;
+    CGFloat bottomInset = 8.0;
     CGFloat labelHeight = 13.0;
     CGFloat maxWidth = 120.0;
 

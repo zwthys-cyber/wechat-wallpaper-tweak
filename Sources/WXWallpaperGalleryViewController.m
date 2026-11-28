@@ -267,7 +267,7 @@
 
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:@"✓✓ 为仿 Telegram 视觉；微信个人号不提供对方已读回执。发送中/失败仍显示 … 或 !。"
+                                                                  message:@"单勾 = 你发出后对方还没回复；双勾 = 之后有对方的消息（本地判断）。微信个人号不提供真实已读回执。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前壁纸"
@@ -283,16 +283,18 @@
     }]];
     if (infoEnabled) {
         WXMessageBubbleStatusMode mode = WXMessageBubbleStatusModeValue();
-        NSString *modeName = @"真实发送";
+        NSString *modeName = @"按对方回复（单/双勾）";
         if (mode == WXMessageBubbleStatusModeDoubleCheck) {
-            modeName = @"仿 Telegram 双勾 ✓✓";
+            modeName = @"始终双勾 ✓✓";
         } else if (mode == WXMessageBubbleStatusModeSingleCheck) {
-            modeName = @"单勾 ✓";
+            modeName = @"始终单勾 ✓";
+        } else if (mode == WXMessageBubbleStatusModeReal) {
+            modeName = @"真实发送状态";
         }
         [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"状态标识：%@（点击切换）", modeName]
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *action) {
-            WXSetMessageBubbleStatusMode((WXMessageBubbleStatusMode)((mode + 1) % 3));
+            WXSetMessageBubbleStatusMode((WXMessageBubbleStatusMode)((mode + 1) % 4));
         }]];
     }
     BOOL roundedBubbles = WXMessageBubbleRoundedBubblesEnabled();

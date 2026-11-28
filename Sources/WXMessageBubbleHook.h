@@ -11,6 +11,7 @@ typedef NS_ENUM(NSInteger, WXMessageBubbleStatusMode) {
     WXMessageBubbleStatusModeReal = 0,
     WXMessageBubbleStatusModeDoubleCheck = 1,
     WXMessageBubbleStatusModeSingleCheck = 2,
+    WXMessageBubbleStatusModeReplied = 3,
 };
 
 FOUNDATION_EXPORT WXMessageBubbleStatusMode WXMessageBubbleStatusModeValue(void);
