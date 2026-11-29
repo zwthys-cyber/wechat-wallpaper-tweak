@@ -43,15 +43,18 @@ static void WXRestoreLabel(UILabel *label) {
     NSAttributedString *applied = state[@"applied"];
     // Native content may have changed during reuse. Restore attributed runs
     // only when the label still contains the exact output we applied.
-    if (applied != nil && [label.attributedText isEqualToAttributedString:applied]) {
-        id original = state[@"attributed"];
-        label.attributedText = original == [NSNull null] ? nil : original;
-    }
+    BOOL restoreAttributed = applied != nil && [label.attributedText isEqualToAttributedString:applied];
+    id original = state[@"attributed"];
     label.textColor = state[@"color"];
     label.font = state[@"font"];
     id shadow = state[@"shadow"];
     label.shadowColor = shadow == [NSNull null] ? nil : shadow;
     label.shadowOffset = [state[@"offset"] CGSizeValue];
+    // UIKit's font/color setters can rewrite attributed runs. Restore those
+    // runs last so mixed fonts, original shadows and links remain exact.
+    if (restoreAttributed) {
+        label.attributedText = original == [NSNull null] ? nil : original;
+    }
     objc_setAssociatedObject(label, WXReadabilityStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
