@@ -38,6 +38,10 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 @property (nonatomic, strong) SceneModel *viewModel;
 @end
 @implementation SceneCell @end
+@interface SceneOpaqueCell : NSObject
+@property (nonatomic, strong) UIView *cellView;
+@end
+@implementation SceneOpaqueCell @end
 @interface InputToolContainerView : UIView @end
 @implementation InputToolContainerView @end
 @interface InputToolViewBar : UIView @end
@@ -64,7 +68,7 @@ static void RunSceneChecks(void) {
     model.messageWrap = [SceneMessage new];
     model.messageWrap.m_nsFromUsr = @"peer"; model.messageWrap.m_nsToUsr = @"self";
     CGRect originalBody = body.frame, originalImage = root.bubble.frame;
-    Check(WXApplyTelegramMessageScene(cell), "personal text scene applies");
+    Check(WXApplyTelegramMessageScene(cell, model), "personal text scene applies");
     Check(avatar.hidden && body.frame.origin.x == 12, "incoming message reaches left gutter");
     Check(messageAction.superview == body && messageAction.userInteractionEnabled, "native action remains attached");
     // Simulate the timestamp hook widening the background after alignment.
@@ -73,15 +77,18 @@ static void RunSceneChecks(void) {
     Check(CGRectEqualToRect(body.frame, originalBody) && CGRectEqualToRect(root.bubble.frame, originalImage), "native geometry restores");
     Check(!avatar.hidden, "avatar restores");
     model.isSender = YES;
-    Check(WXApplyTelegramMessageScene(cell) && CGRectGetMaxX(body.frame) == 418, "outgoing edge stays anchored");
+    Check(WXApplyTelegramMessageScene(cell, model) && CGRectGetMaxX(body.frame) == 418, "outgoing edge stays anchored");
     WXRestoreTelegramMessageScene(cell);
     model.messageWrap.m_nsToUsr = @"group@chatroom";
-    Check(!WXApplyTelegramMessageScene(cell) && !avatar.hidden, "group avatars remain native");
+    Check(!WXApplyTelegramMessageScene(cell, model) && !avatar.hidden, "group avatars remain native");
     model.messageWrap.m_nsToUsr = @"self";
     WXSetTelegramSceneEnabled(NO);
-    Check(!WXApplyTelegramMessageScene(cell), "disabled scene does not change messages");
+    Check(!WXApplyTelegramMessageScene(cell, model), "disabled scene does not change messages");
 
     WXSetTelegramSceneEnabled(YES);
+    SceneOpaqueCell *opaqueCell = [SceneOpaqueCell new]; opaqueCell.cellView = root;
+    Check(WXApplyTelegramMessageScene(opaqueCell, model) && avatar.hidden, "captured model works without a native getter");
+    WXRestoreTelegramMessageScene(opaqueCell);
     UIViewController *controller = [UIViewController new];
     controller.view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 430, 932)];
     // The full-screen MMInputToolView wrapper caused the 0.5.0 blank screen.
@@ -97,15 +104,19 @@ static void RunSceneChecks(void) {
     [input addSubview:bar];
     UIView *field = [[UIView alloc] initWithFrame:CGRectMake(54, 6, 280, 40)];
     field.layer.cornerRadius = 8; [bar addSubview:field];
+    UIImageView *fieldSkin = [[UIImageView alloc] initWithFrame:field.bounds];
+    [field addSubview:fieldSkin];
     UIButton *nativeButton = [[UIButton alloc] initWithFrame:CGRectMake(390, 6, 36, 40)];
     [bar addSubview:nativeButton];
     WXApplyTelegramInputScene(controller); [input layoutIfNeeded];
     Check(CGColorGetAlpha(fullScreenInput.backgroundColor.CGColor) == 0, "full-screen input remains transparent");
     Check(!fullScreenInput.hidden && !input.hidden && !bar.hidden, "native input containers remain visible");
+    Check(fieldSkin.alpha == 0, "native field decoration does not double the new pill");
     Check(blur.alpha == 0 && field.layer.cornerRadius == 20, "only bottom input styling applies");
     Check(nativeButton.superview == bar && nativeButton.userInteractionEnabled, "input button action stays native");
     for (int i = 0; i < 3; i++) { [input setNeedsLayout]; [input layoutIfNeeded]; }
     WXSetTelegramSceneEnabled(NO); WXApplyTelegramInputScene(controller); [input layoutIfNeeded];
+    Check(fieldSkin.alpha == 1, "native field decoration restores");
     Check(blur.alpha == 1 && field.layer.cornerRadius == 8, "input properties restore on disable");
     Check([input.backgroundColor isEqual:[UIColor whiteColor]], "native bottom color restores");
 
@@ -117,15 +128,19 @@ static void RunSceneChecks(void) {
     SceneCell *dateCell = [SceneCell new]; dateCell.cellView = dateRoot;
     WXApplyMessageReadability(dateCell);
     Check(dateRoot.subviews.count == 2, "date backdrop is added without changing native label frame");
-    UIView *capsule = dateRoot.subviews.firstObject;
+    UILabel *capsule = (UILabel *)dateRoot.subviews.lastObject;
     Check(capsule != date && !capsule.userInteractionEnabled && capsule.bounds.size.width < 410, "date capsule follows measured text");
+    Check(fabs(capsule.center.y - CGRectGetMidY(dateRoot.bounds)) < 0.1, "date text and background share the same centered label");
+    [dateRoot setNeedsLayout]; [dateRoot layoutIfNeeded];
+    Check(!capsule.hidden && date.alpha == 0, "native date layout does not detach capsule from its text");
     WXRestoreMessageReadability(dateCell);
-    Check(capsule.hidden && [date.textColor isEqual:[UIColor darkGrayColor]], "date appearance restores");
+    Check(capsule.hidden && date.alpha == 1 && [date.textColor isEqual:[UIColor darkGrayColor]], "date appearance restores");
     NSAttributedString *originalDate = [[NSAttributedString alloc] initWithString:@"2025年2月6日" attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14], NSForegroundColorAttributeName: [UIColor darkGrayColor]}];
     date.attributedText = originalDate;
     WXApplyMessageReadability(dateCell);
     WXRestoreMessageReadability(dateCell);
     Check([date.attributedText isEqualToAttributedString:originalDate], "attributed date runs restore exactly");
+    Check([WXBubbleFillColor(YES, YES) isEqual:WXBubbleFillColor(YES, NO)], "outgoing native black text keeps a light fill in dark mode");
     NSString *marker = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/scene-checks-passed.txt"];
     [@"scene smoke checks passed" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     NSLog(@"Scene smoke checks passed");

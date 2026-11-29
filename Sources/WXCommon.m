@@ -12,7 +12,7 @@
 NSNotificationName const WXWallpaperConfigDidChangeNotification = @"WXWallpaperConfigDidChangeNotification";
 
 NSString *WXWallpaperVersion(void) {
-    return @"0.6.0";
+    return @"0.6.1";
 }
 
 NSString *WXWallpaperLogPath(void) {
@@ -366,8 +366,9 @@ NSString *WXGeometryDescription(CGRect rect) {
 
 UIColor *WXBubbleFillColor(BOOL outgoing, BOOL dark) {
     if (outgoing) {
-        return dark ? [UIColor colorWithRed:0.30 green:0.40 blue:0.22 alpha:1.0]
-                    : [UIColor colorWithRed:0.91 green:1.0 blue:0.80 alpha:1.0];
+        // WeChat draws outgoing RichTextView text in black in both themes.
+        // Keep this fill light enough for that native text color.
+        return [UIColor colorWithRed:0.91 green:1.0 blue:0.80 alpha:1.0];
     }
     return dark ? [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0]
                 : [UIColor whiteColor];

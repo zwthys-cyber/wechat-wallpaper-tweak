@@ -63,7 +63,7 @@ static id WXSceneObject(id object, NSString *selectorName) {
 BOOL WXRestoreTelegramMessageScene(id cell) {
     return WXRestoreSceneProperties(WXSceneObject(cell, @"cellView"));
 }
-BOOL WXApplyTelegramMessageScene(id cell) {
+BOOL WXApplyTelegramMessageScene(id cell, id suppliedModel) {
     if (!WXTelegramSceneEnabled()) {
         return NO;
     }
@@ -72,7 +72,7 @@ BOOL WXApplyTelegramMessageScene(id cell) {
     if (textClass == Nil || ![root isKindOfClass:textClass]) {
         return NO;
     }
-    id model = WXSceneObject(cell, @"viewModel");
+    id model = suppliedModel ?: WXSceneObject(cell, @"viewModel");
     if (model == nil) {
         @try { model = [cell valueForKey:@"viewModel"]; } @catch (__unused NSException *exception) {}
     }
@@ -92,8 +92,13 @@ BOOL WXApplyTelegramMessageScene(id cell) {
         return NO;
     }
     UIView *body = background.superview;
-    if (!personal || body == root || body.superview != root ||
-        root.bounds.size.width < 200.0) {
+    if (!personal || body == root || body.superview != root || root.bounds.size.width < 200.0) {
+        static NSUInteger skipped = 0;
+        if (skipped++ < 6) {
+            WXLog(@"Telegram 排列跳过: model=%@ message=%@ personal=%d directBody=%d rootWidth=%.0f",
+                  model ? NSStringFromClass([model class]) : @"nil", message ? NSStringFromClass([message class]) : @"nil",
+                  personal, body.superview == root, root.bounds.size.width);
+        }
         return NO;
     }
     SEL senderSelector = NSSelectorFromString(@"isSender");
@@ -105,7 +110,9 @@ BOOL WXApplyTelegramMessageScene(id cell) {
     frame.origin.x = outgoing ? root.bounds.size.width - 12.0 - frame.size.width : 12.0;
     // Snapshot the image as well: the existing timestamp hook can resize it
     // later in this layout pass. Restore both before native layout/reuse.
-    WXRememberSceneProperty(root, background, @"frame");
+    for (UIView *child in body.subviews) {
+        WXRememberSceneProperty(root, child, @"frame");
+    }
     WXSetSceneProperty(root, body, @"frame", [NSValue valueWithCGRect:frame]);
     Class avatarClass = NSClassFromString(@"MMHeadImageView");
     for (UIView *view in root.subviews) {
@@ -186,6 +193,27 @@ static UIView *WXFindInputField(UIView *view, UIView *bar) {
     }
     return nil;
 }
+static void WXClearFieldDecoration(UIView *owner, UIView *view, UIView *field, NSUInteger depth) {
+    if (depth > 5 || view.hidden) {
+        return;
+    }
+    CGRect rect = [view convertRect:view.bounds toView:field];
+    if ([view isKindOfClass:[UIImageView class]] && rect.size.width >= field.bounds.size.width * 0.9 &&
+        rect.size.height >= field.bounds.size.height * 0.8) {
+        WXSetSceneProperty(owner, view, @"alpha", @0.0);
+        return;
+    }
+    if (view.bounds.size.width >= field.bounds.size.width * 0.8) {
+        WXSetSceneProperty(owner, view, @"backgroundColor", [UIColor clearColor]);
+    }
+    if ([view isKindOfClass:[UITextView class]]) {
+        return; // Preserve any user-provided attachment content in the editor.
+    }
+    for (UIView *child in view.subviews) {
+        WXClearFieldDecoration(owner, child, field, depth + 1);
+    }
+}
+
 static void WXStyleInputContainer(UIView *container) {
     if (!WXTelegramSceneEnabled()) {
         return;
@@ -225,6 +253,7 @@ static void WXStyleInputContainer(UIView *container) {
     [backdrop setNeedsDisplay];
     UIView *field = WXFindInputField(bar, bar);
     if (field != nil) {
+        WXClearFieldDecoration(container, field, field, 0);
         WXSetSceneProperty(container, field, @"backgroundColor", [UIColor clearColor]);
         WXSetSceneProperty(container, field, @"layer.cornerRadius", @(MIN(22.0, field.bounds.size.height * 0.5)));
         WXSetSceneProperty(container, field, @"clipsToBounds", @YES);

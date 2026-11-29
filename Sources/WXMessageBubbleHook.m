@@ -217,8 +217,7 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
 
     UIColor *color = nil;
     if (sender) {
-        color = dark ? [UIColor colorWithRed:0.60 green:0.78 blue:0.48 alpha:1.0]
-                     : [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0];
+        color = [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0];
     } else {
         color = dark ? [UIColor colorWithRed:0.72 green:0.72 blue:0.76 alpha:1.0]
                      : [UIColor colorWithRed:0.55 green:0.55 blue:0.58 alpha:1.0];
@@ -688,7 +687,7 @@ static void WXCellLayoutSubviews(id self, SEL _cmd) {
         WXLogException(exception, @"ChatTableViewCell layoutSubviews original");
     }
     @try {
-        if (WXApplyTelegramMessageScene(self)) {
+        if (WXApplyTelegramMessageScene(self, objc_getAssociatedObject(self, WXViewModelKey))) {
             WXResetNaturalBubbleFrame(self);
         }
     } @catch (NSException *exception) {

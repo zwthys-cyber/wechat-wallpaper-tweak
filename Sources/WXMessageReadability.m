@@ -7,6 +7,8 @@
 static NSString * const WXReadabilityKey = @"WXChatWallpaper.messageReadability";
 static const void *WXReadabilityStateKey = &WXReadabilityStateKey;
 static const void *WXDateBackdropKey = &WXDateBackdropKey;
+static const void *WXDateNativeAlphaKey = &WXDateNativeAlphaKey;
+static const NSInteger WXDateCapsuleTag = 0x57584443;
 
 typedef NS_ENUM(NSInteger, WXReadabilityRole) {
     WXReadabilityRoleNone,
@@ -85,28 +87,101 @@ static BOOL WXIsQuoteView(UIView *view) {
     return NO;
 }
 
-static void WXStyleDateCapsule(UILabel *label) {
-    if (!WXTelegramSceneEnabled() || label.superview == nil) {
+static BOOL WXIsDateRoot(UIView *root) {
+    Class cls = NSClassFromString(@"ChatTimeCellView");
+    return cls != Nil && [root isKindOfClass:cls];
+}
+static void WXCollectDateLabels(UIView *view, NSMutableArray<UILabel *> *labels, NSUInteger depth) {
+    if (depth > 7 || view.tag == WXDateCapsuleTag) {
         return;
     }
-    CGRect textRect = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
-    if (CGRectIsEmpty(textRect)) {
+    if ([view isKindOfClass:[UILabel class]]) {
+        [labels addObject:(UILabel *)view];
+    }
+    for (UIView *child in view.subviews) {
+        WXCollectDateLabels(child, labels, depth + 1);
+    }
+}
+static void WXRestoreDateOverlay(UIView *root) {
+    UILabel *capsule = objc_getAssociatedObject(root, WXDateBackdropKey);
+    capsule.hidden = YES;
+    NSMutableArray *labels = [NSMutableArray array];
+    WXCollectDateLabels(root, labels, 0);
+    for (UILabel *label in labels) {
+        NSNumber *alpha = objc_getAssociatedObject(label, WXDateNativeAlphaKey);
+        if (alpha != nil) {
+            label.alpha = alpha.doubleValue;
+            objc_setAssociatedObject(label, WXDateNativeAlphaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    }
+}
+static BOOL WXUpdateDateOverlay(UIView *root) {
+    WXRestoreDateOverlay(root);
+    WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
+    if (!WXTelegramSceneEnabled() || !WXMessageReadabilityEnabled() || !config.enabled || config.image == nil) {
+        return NO;
+    }
+    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+    WXCollectDateLabels(root, labels, 0);
+    NSString *text = nil;
+    for (UILabel *label in labels) {
+        if (!label.hidden && label.alpha > 0.01 && label.text.length > text.length) {
+            text = label.text;
+        }
+    }
+    if (text.length == 0 || root.bounds.size.width < 60.0 || root.bounds.size.height < 16.0) {
+        return NO;
+    }
+    UILabel *capsule = objc_getAssociatedObject(root, WXDateBackdropKey);
+    if (capsule == nil) {
+        capsule = [[UILabel alloc] initWithFrame:CGRectZero];
+        capsule.tag = WXDateCapsuleTag;
+        capsule.userInteractionEnabled = NO;
+        capsule.isAccessibilityElement = YES; // The native labels are visually suppressed.
+        capsule.numberOfLines = 1;
+        capsule.textAlignment = NSTextAlignmentCenter;
+        capsule.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        capsule.textColor = [UIColor whiteColor];
+        capsule.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+        capsule.clipsToBounds = YES;
+        capsule.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin |
+                                   UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+        objc_setAssociatedObject(root, WXDateBackdropKey, capsule, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [root addSubview:capsule];
+    }
+    capsule.text = text;
+    CGSize size = [capsule sizeThatFits:CGSizeMake(root.bounds.size.width - 24.0, CGFLOAT_MAX)];
+    size.width = MIN(root.bounds.size.width - 16.0, ceil(size.width) + 16.0);
+    size.height = MIN(root.bounds.size.height, ceil(capsule.font.lineHeight) + 8.0);
+    capsule.frame = CGRectMake(CGRectGetMidX(root.bounds) - size.width * 0.5,
+                               CGRectGetMidY(root.bounds) - size.height * 0.5, size.width, size.height);
+    capsule.layer.cornerRadius = size.height * 0.5;
+    capsule.hidden = NO;
+    for (UILabel *label in labels) {
+        objc_setAssociatedObject(label, WXDateNativeAlphaKey, @(label.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        label.alpha = 0.0;
+    }
+    [root bringSubviewToFront:capsule];
+    return YES;
+}
+static void WXInstallDateLayoutHook(void) {
+    static BOOL installed = NO;
+    Class cls = NSClassFromString(@"ChatTimeCellView");
+    if (installed || cls == Nil) {
         return;
     }
-    UIView *backdrop = objc_getAssociatedObject(label, WXDateBackdropKey);
-    if (backdrop == nil) {
-        backdrop = [[UIView alloc] initWithFrame:CGRectZero];
-        backdrop.userInteractionEnabled = NO;
-        backdrop.accessibilityElementsHidden = YES;
-        objc_setAssociatedObject(label, WXDateBackdropKey, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SEL selector = @selector(layoutSubviews);
+    Method method = class_getInstanceMethod(cls, selector);
+    if (method == NULL) {
+        return;
     }
-    backdrop.frame = CGRectInset([label convertRect:textRect toView:label.superview], -8.0, -4.0);
-    backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
-    backdrop.layer.cornerRadius = backdrop.bounds.size.height * 0.5;
-    backdrop.hidden = NO;
-    if (backdrop.superview != label.superview) {
-        [label.superview insertSubview:backdrop belowSubview:label];
-    }
+    void (*original)(id, SEL) = (void *)method_getImplementation(method);
+    IMP replacement = imp_implementationWithBlock(^(UIView *view) {
+        @try { WXRestoreDateOverlay(view); } @catch (NSException *exception) { WXLogException(exception, @"restore date overlay"); }
+        original(view, selector);
+        @try { WXUpdateDateOverlay(view); } @catch (NSException *exception) { WXLogException(exception, @"layout date overlay"); }
+    });
+    installed = WXSwizzleInstanceMethod(cls, selector, replacement, NULL);
 }
 
 static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
@@ -161,13 +236,11 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
         label.shadowOffset = CGSizeMake(0.0, 1.0);
     }
     objc_setAssociatedObject(label, WXReadabilityStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (dateLabel) {
-        WXStyleDateCapsule(label);
-    }
+
 }
 
 static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRole inheritedRole, BOOL enabled, NSUInteger depth) {
-    if (view == nil || depth > 12) {
+    if (view == nil || depth > 12 || view.tag == WXDateCapsuleTag) {
         return 0;
     }
     NSUInteger matchedLabels = 0;
@@ -234,6 +307,12 @@ void WXApplyMessageReadability(id cell) {
     UIView *root = WXReadabilityCellView(cell);
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     BOOL enabled = WXMessageReadabilityEnabled() && config.enabled && config.image != nil;
+    if (WXIsDateRoot(root)) {
+        WXInstallDateLayoutHook();
+        if (WXUpdateDateOverlay(root)) {
+            return;
+        }
+    }
     NSUInteger matched = WXVisitReadability(root, root, WXReadabilityRoleNone, enabled, 0);
     if (enabled && root != nil) {
         WXLogReadabilityTree(root);
@@ -251,5 +330,8 @@ void WXApplyMessageReadability(id cell) {
 
 void WXRestoreMessageReadability(id cell) {
     UIView *root = WXReadabilityCellView(cell);
+    if (WXIsDateRoot(root)) {
+        WXRestoreDateOverlay(root);
+    }
     WXVisitReadability(root, root, WXReadabilityRoleNone, NO, 0);
 }
