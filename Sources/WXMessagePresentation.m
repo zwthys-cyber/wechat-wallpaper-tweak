@@ -1,3 +1,4 @@
+#import "WXMessageRows.h"
 #import "WXMessagePresentation.h"
 #import "WXMessageLayout.h"
 #import "WXMessageTheme.h"
@@ -5,6 +6,7 @@
 #import "WXCommon.h"
 #import "WXTelegramScene.h"
 #import <math.h>
+#import <string.h>
 
 static const void *WXModelKey=&WXModelKey, *WXStateKey=&WXStateKey, *WXHostKey=&WXHostKey;
 static const NSInteger WXLegacyTimeTag=0x57585454;
@@ -32,7 +34,8 @@ static void WXSave(id cell,id view,NSString *key) {
     NSMutableArray *state=objc_getAssociatedObject(cell,WXStateKey);
     if (!state) { state=[NSMutableArray array]; objc_setAssociatedObject(cell,WXStateKey,state,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     for (WXPresentationChange *c in state) { if (c.view==view && [c.key isEqual:key]) { return; } }
-    WXPresentationChange *c=[WXPresentationChange new]; c.view=view; c.key=key; c.value=[view valueForKey:key] ?: NSNull.null; [state addObject:c];
+    WXPresentationChange *c=[WXPresentationChange new]; c.view=view; c.key=key; id original=[view valueForKey:key];
+    c.value=([key isEqual:@"attributedText"] ? [original copy] : original) ?: NSNull.null; [state addObject:c];
 }
 static void WXChange(id cell,id view,NSString *key,id value) {
     WXSave(cell,view,key);
@@ -57,7 +60,7 @@ void WXRestoreMessagePresentation(id cell) {
 @implementation WXMessageMetadataView
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self=[super initWithFrame:frame])) {
-        self.userInteractionEnabled=NO; self.accessibilityElementsHidden=YES;
+        self.userInteractionEnabled=NO; self.accessibilityElementsHidden=YES; self.opaque=NO;
         _timeLabel=[UILabel new]; [self addSubview:_timeLabel];
         _statusLayer=[CAShapeLayer layer]; [self.layer addSublayer:_statusLayer];
         _statusLayer.fillColor=UIColor.clearColor.CGColor; _statusLayer.lineCap=kCALineCapRound; _statusLayer.lineJoin=kCALineJoinRound;
@@ -110,9 +113,12 @@ void WXRestoreMessagePresentation(id cell) {
 @property NSInteger firstRow;
 @property NSInteger lastRow;
 @property NSInteger section;
+@property BOOL compact;
+@property BOOL finalFragment;
+@property (nonatomic,strong) NSMutableArray<NSDictionary *> *measurements;
 @end
 @implementation WXMessageEntity
-- (instancetype)init { if ((self=[super init])) { _cells=[NSMutableArray array]; _roots=[NSMutableArray array]; _richViews=[NSMutableArray array]; _backgrounds=[NSMutableArray array]; _bodies=[NSMutableArray array]; _bubble=CGRectNull; _content=CGRectNull; } return self; }
+- (instancetype)init { if ((self=[super init])) { _cells=[NSMutableArray array]; _roots=[NSMutableArray array]; _richViews=[NSMutableArray array]; _backgrounds=[NSMutableArray array]; _bodies=[NSMutableArray array]; _bubble=CGRectNull; _content=CGRectNull; _compact=NO; _finalFragment=YES; _measurements=[NSMutableArray array]; } return self; }
 @end
 @interface WXMessageCanvas : UIView
 @property (nonatomic,weak) UIView *owner;
@@ -151,7 +157,7 @@ static void WXCollectContent(UIView *view,NSMutableArray *rich,NSMutableArray *b
     for (UIView *child in view.subviews) {
         // Only sibling decorations of a native rich view qualify as a text
         // background. Emoji images, avatars, link previews and media survive.
-        if ([child isKindOfClass:UIImageView.class] && WXVisible(child) && child.bounds.size.width>=view.bounds.size.width*0.8 && child.bounds.size.height>=20) {
+        if (WXClass(child,@"YYAsyncImageView") && WXVisible(child) && child.bounds.size.width>=view.bounds.size.width*0.8 && child.bounds.size.height>=20) {
             BOOL siblingRich=NO;
             for (UIView *sibling in view.subviews) { if (WXClass(sibling,@"RichTextView")) { siblingRich=YES; break; } }
             if (siblingRich && ![backgrounds containsObject:child]) { [backgrounds addObject:child]; }
@@ -195,12 +201,28 @@ static NSString *WXIdentity(id message) {
     }
     return [NSString stringWithFormat:@"pointer:%p",message];
 }
+NSString *WXMessageIdentityForModel(id model) {
+    id message=WXGet(model,@"messageWrap"); return message?WXIdentity(message):nil;
+}
+static NSArray<UIView *> *WXNativeContainers(UIView *root,UIView *body,NSArray *rich) {
+    NSMutableArray *containers=[NSMutableArray arrayWithObject:body], *result=[NSMutableArray array];
+    [containers addObjectsFromArray:rich];
+    for (UIView *candidate in containers) {
+        UIView *top=candidate;
+        while (top.superview && top.superview!=root) { top=top.superview; }
+        if (top.superview==root && ![result containsObject:top]) { [result addObject:top]; }
+    }
+    return result;
+}
 @protocol WXNativeRichMetrics <NSObject>
 - (CGRect)frameOfLastLine;
 @end
 static CGRect WXNativeLastLine(UIView *rich,UIView *host,BOOL *known) {
     SEL selector=NSSelectorFromString(@"frameOfLastLine");
-    if ([rich respondsToSelector:selector]) {
+    Method method=class_getInstanceMethod(rich.class,selector);
+    char type[128]={0};
+    if (method) { method_getReturnType(method,type,sizeof(type)); }
+    if (method && method_getNumberOfArguments(method)==2 && strcmp(type,@encode(CGRect))==0) {
         CGRect line=[(id<WXNativeRichMetrics>)rich frameOfLastLine];
         if (isfinite(line.origin.x) && isfinite(line.origin.y) && !CGRectIsEmpty(line) && CGRectContainsRect(CGRectInset(rich.bounds,-1,-1),line)) {
             *known=YES; return [rich convertRect:line toView:host];
@@ -267,12 +289,15 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
         if (nativeBackground.superview==host) { [host insertSubview:state.background aboveSubview:nativeBackground]; }
         else { [host sendSubviewToBack:state.background]; }
         [host bringSubviewToFront:state.metadata];
+        if (!WXMessageBubbleRoundedBubblesEnabled() && [host isKindOfClass:UITableView.class]) { WXResetMessageRows((id)host); }
         if (!WXMessageBubbleRoundedBubblesEnabled() && !WXMessageBubbleInfoEnabled()) { return; }
         NSArray *sorted=[cells sortedArrayUsingComparator:^NSComparisonResult(UITableViewCell *a,UITableViewCell *b) {
             CGFloat ay=CGRectGetMinY([a convertRect:a.bounds toView:host]), by=CGRectGetMinY([b convertRect:b.bounds toView:host]);
             return [@(ay) compare:@(by)];
         }];
         NSMutableArray<WXMessageEntity *> *entities=[NSMutableArray array];
+        UITableView *table=[host isKindOfClass:UITableView.class]?(id)host:nil;
+        BOOL bound=table && WXBindMessageRows(table,sorted);
         NSUInteger ordinal=0;
         for (UITableViewCell *cell in sorted) {
             UIView *root=WXRoot(cell); id model=WXMessageModelForCell(cell); id message=WXGet(model,@"messageWrap");
@@ -288,9 +313,17 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
             UIView *body=bg.superview;
             if (media) { body=WXLargestMedia(root,nil); }
             if (!body || body==root || !WXVisible(body)) { ordinal++; continue; }
+            NSIndexPath *index=table?[table indexPathForCell:cell]:nil;
+            CGRect cellRect=[cell convertRect:cell.bounds toView:host];
             NSMutableArray<UIView *> *rich=[NSMutableArray array], *backgrounds=[NSMutableArray array];
             if (text || voice) { WXCollectContent(root,rich,backgrounds,0); WXCollectAncillaryLabels(body,rich); }
             if (bg && !media && ![backgrounds containsObject:bg]) { [backgrounds addObject:bg]; }
+            BOOL rowApplied=NO;
+            CGFloat rowShift=bound && index?WXAppliedMessageRowShift(table,index,model,cell.bounds.size.height,&rowApplied):0;
+            NSArray *containers=WXNativeContainers(root,body,rich);
+            if (rowApplied && rowShift) {
+                for (UIView *container in containers) { CGRect frame=container.frame; frame.origin.y+=rowShift; WXChange(cell,container,@"frame",[NSValue valueWithCGRect:frame]); }
+            }
             CGRect envelope=[body convertRect:body.bounds toView:host];
             CGRect content=CGRectNull, last=CGRectZero; BOOL known=NO;
             for (UIView *view in rich) {
@@ -302,14 +335,17 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
             if (voice) { content=CGRectUnion(content,WXInteractionBounds(body,backgrounds,host)); known=NO; }
             // Quote containers are part of the same entity envelope, even
             // though WeChat installs them as siblings of the text body.
-            for (UIView *view in root.subviews) { if (WXClass(view,@"MMInputMsgReferView") && WXVisible(view)) { known=NO; envelope=CGRectUnion(envelope,[view convertRect:view.bounds toView:host]); } }
+            for (UIView *view in root.subviews) {
+                if (WXClass(view,@"MMInputMsgReferView") && WXVisible(view)) {
+                    known=NO; CGRect quote=[view convertRect:view.bounds toView:host]; envelope=CGRectUnion(envelope,quote);
+                    if (!CGRectIsNull(content)) { content.size.height=MAX(CGRectGetMaxY(content),CGRectGetMaxY(quote))-content.origin.y; }
+                }
+            }
             if (CGRectIsNull(content)) {
                 if (media) { content=envelope; }
                 else { content=CGRectInset(envelope,11,8); known=NO; }
             }
-            NSIndexPath *index=[host isKindOfClass:UITableView.class]?[(UITableView *)host indexPathForCell:cell]:nil;
             NSInteger row=index?index.row:(NSInteger)ordinal, section=index?index.section:0; ordinal++;
-            CGRect cellRect=[cell convertRect:cell.bounds toView:host];
             CGRect available=CGRectMake(8,cellRect.origin.y,MAX(0,host.bounds.size.width-16),cellRect.size.height);
             NSString *identity=WXIdentity(message);
             WXMessageEntity *entity=entities.lastObject;
@@ -322,7 +358,15 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                 entity.available=available; [entities addObject:entity];
             }
             entity.lastRow=row; [entity.cells addObject:cell]; [entity.roots addObject:root];
-            [entity.richViews addObjectsFromArray:rich]; [entity.backgrounds addObjectsFromArray:backgrounds]; [entity.bodies addObject:body];
+            [entity.richViews addObjectsFromArray:rich]; [entity.backgrounds addObjectsFromArray:backgrounds];
+            for (UIView *container in containers) { if (![entity.bodies containsObject:container]) { [entity.bodies addObject:container]; } }
+            entity.compact=entity.compact || rowApplied;
+            entity.finalFragment=!(bound && index && WXRowContinuesMessage(table,index,model,1));
+            if (index) {
+                CGRect local=CGRectOffset(content,-cellRect.origin.x,-cellRect.origin.y-rowShift);
+                CGRect localLine=CGRectOffset(last,-cellRect.origin.x,-cellRect.origin.y-rowShift);
+                [entity.measurements addObject:@{@"cell":cell,@"index":index,@"model":model,@"content":[NSValue valueWithCGRect:local],@"last":[NSValue valueWithCGRect:localLine],@"known":@(known)}];
+            }
             entity.bubble=CGRectUnion(entity.bubble,envelope); entity.content=CGRectUnion(entity.content,content);
             entity.available=CGRectUnion(entity.available,available);
             if (CGRectIsEmpty(entity.lastLine) || CGRectGetMaxY(last)>=CGRectGetMaxY(entity.lastLine)) { entity.lastLine=last; entity.lastKnown=known; }
@@ -333,9 +377,46 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
             WXMessageTheme *theme=[WXMessageTheme themeForOutgoing:e.outgoing traits:root.traitCollection];
             WXMessageMetadataView *metadata=[WXMessageMetadataView new];
             UIFont *font=[UIFont systemFontOfSize:11 weight:UIFontWeightRegular];
-            BOOL info=WXMessageBubbleInfoEnabled() && e.timestamp>0;
+            BOOL info=WXMessageBubbleInfoEnabled() && e.timestamp>0 && e.finalFragment;
             if (info) { [metadata configureTime:WXClock(e.timestamp) status:WXStatus(e) color:e.media?UIColor.whiteColor:theme.metadata font:font media:e.media]; }
-            WXMessageLayoutInput *input=[WXMessageLayoutInput new]; input.nativeBubble=e.bubble; input.content=e.content;
+            // Propose native row metrics only after proving the source array
+            // maps these exact model objects to these exact index paths.
+            // This removes per-fragment padding without moving hit targets
+            // outside their original cells or rewriting the native text.
+            NSString *from=WXGet(WXGet(e.model,@"messageWrap"),@"m_nsFromUsr"), *to=WXGet(WXGet(e.model,@"messageWrap"),@"m_nsToUsr");
+            BOOL personal=[from isKindOfClass:NSString.class] && [to isKindOfClass:NSString.class] && from.length && to.length && ![from hasSuffix:@"@chatroom"] && ![to hasSuffix:@"@chatroom"];
+            if (bound && e.text && personal && WXMessageBubbleRoundedBubblesEnabled()) {
+                for (NSDictionary *measurement in e.measurements) {
+                    NSIndexPath *index=measurement[@"index"]; id model=measurement[@"model"];
+                    CGRect native=[measurement[@"content"] CGRectValue], line=[measurement[@"last"] CGRectValue];
+                    BOOL continuation=WXRowContinuesMessage(table,index,model,-1), more=WXRowContinuesMessage(table,index,model,1);
+                    CGFloat top=continuation?0:8, shift=top-native.origin.y, height=top+native.size.height+2;
+                    if (!more) {
+                        WXMessageLayoutInput *plan=[WXMessageLayoutInput new];
+                        plan.content=CGRectOffset(native,0,shift); plan.lastLine=CGRectOffset(line,0,shift); plan.lastLineKnown=[measurement[@"known"] boolValue];
+                        plan.nativeBubble=CGRectMake(e.bubble.origin.x,0,e.bubble.size.width,CGRectGetMaxY(plan.content)+8);
+                        plan.available=CGRectMake(8,0,host.bounds.size.width-16,100000); plan.outgoing=e.outgoing;
+                        plan.metadataSize=WXMessageBubbleInfoEnabled()?metadata.measuredSize:CGSizeZero;
+                        WXMessageLayoutResult *result=WXLayoutMessage(plan);
+                        if (!result.fits) { continue; }
+                        height=CGRectGetMaxY(result.bubble)+(WXRowJoinsNextMessage(table,index,model)?3:9);
+                    }
+                    WXProposeMessageRow(table,index,model,height,shift);
+                }
+            }
+            CGRect envelope=e.bubble;
+            if (e.compact) {
+                envelope.origin.y=e.content.origin.y-8; envelope.size.height=e.content.size.height+16;
+                // A continuation may begin at the viewport boundary; its
+                // joined top belongs to the preceding row of the same entity.
+                if (bound && e.measurements.count) {
+                    NSIndexPath *first=e.measurements.firstObject[@"index"]; id model=e.measurements.firstObject[@"model"];
+                    NSInteger row=first.row;
+                    while (row>0 && WXRowContinuesMessage(table,[NSIndexPath indexPathForRow:row inSection:first.section],model,-1)) { row--; break; }
+                    if (row<first.row) { CGRect preceding=[table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:first.section]]; e.available=CGRectUnion(e.available,preceding); }
+                }
+            }
+            WXMessageLayoutInput *input=[WXMessageLayoutInput new]; input.nativeBubble=envelope; input.content=e.content;
             input.lastLine=e.lastLine; input.lastLineKnown=e.lastKnown; input.available=e.available;
             input.outgoing=e.outgoing; input.overlayMedia=e.media; input.metadataSize=info?metadata.measuredSize:CGSizeZero;
             WXMessageLayoutResult *layout=WXLayoutMessage(input);
@@ -344,6 +425,10 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                 // background or squeeze metadata over text to fake a pass.
                 static NSUInteger skipped=0;
                 if (skipped++<12) { WXLog(@"消息布局保留原生: class=%@ fragments=%lu requiredExtraHeight=%.1f lastLineKnown=%d",NSStringFromClass(root.class),(unsigned long)e.cells.count,layout.requiredHeight,e.lastKnown); }
+                for (NSDictionary *measurement in e.measurements) {
+                    UITableViewCell *cell=measurement[@"cell"]; WXRestoreMessagePresentation(cell);
+                    if (e.compact) { WXRejectMessageRow(table,measurement[@"index"],measurement[@"model"]); }
+                }
                 continue;
             }
             BOOL custom=WXMessageBubbleRoundedBubblesEnabled() && !e.media;
@@ -370,7 +455,7 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                     // changes, fragment rewriting or replacement text views.
                     for (UIView *body in e.bodies) {
                         if ([body isDescendantOfView:r]) {
-                            WXChange(cell,body,@"backgroundColor",UIColor.clearColor);
+                            if (!WXClass(body,@"MMInputMsgReferView")) { WXChange(cell,body,@"backgroundColor",UIColor.clearColor); }
                             if (layout.contentShiftX) { CGRect f=body.frame; f.origin.x+=layout.contentShiftX; WXChange(cell,body,@"frame",[NSValue valueWithCGRect:f]); }
                         }
                     }
@@ -381,7 +466,7 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                 WXMessageEntity *p=n?entities[n-1]:nil, *q=n+1<entities.count?entities[n+1]:nil;
                 if (p) { previous=p.section==e.section && p.lastRow+1==e.firstRow && [p.peer isEqual:e.peer] && [p.senderID isEqual:e.senderID] && p.outgoing==e.outgoing && p.timestamp>0 && e.timestamp>=p.timestamp && e.timestamp-p.timestamp<=300; }
                 if (q) { next=q.section==e.section && e.lastRow+1==q.firstRow && [q.peer isEqual:e.peer] && [q.senderID isEqual:e.senderID] && q.outgoing==e.outgoing && e.timestamp>0 && q.timestamp>=e.timestamp && q.timestamp-e.timestamp<=300; }
-                UIView *surface=[UIView new]; surface.userInteractionEnabled=NO; surface.frame=CGRectInset(layout.bubble,-7,-1);
+                UIView *surface=[UIView new]; surface.userInteractionEnabled=NO; surface.opaque=NO; surface.backgroundColor=UIColor.clearColor; surface.frame=CGRectInset(layout.bubble,-7,-1);
                 surface.accessibilityIdentifier=@"wx.message.background";
                 CAShapeLayer *shape=[CAShapeLayer layer];
                 // Surface is not attached yet; convert by its known origin.
@@ -391,8 +476,12 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
             }
             if (info) { metadata.frame=layout.metadata; metadata.accessibilityIdentifier=@"wx.message.metadata"; [state.metadata addSubview:metadata]; }
             static NSUInteger logged=0;
-            if (logged++<16) { WXLog(@"统一消息布局: type=%@ fragments=%lu richViews=%lu inline=%d bubble=%@ metadata=%@ status=%ld",NSStringFromClass(root.class),(unsigned long)e.cells.count,(unsigned long)e.richViews.count,layout.inlineMetadata,WXGeometryDescription(layout.bubble),WXGeometryDescription(layout.metadata),(long)WXStatus(e)); }
+            if (logged++<16) {
+                NSString *identityKind=[e.identity containsString:@"m_n64MesSvrID"]?@"server":([e.identity containsString:@"m_uiMesLocalID"]?@"local":@"wrap-pointer");
+                WXLog(@"统一消息布局: type=%@ model=%@ identity=%@ fragments=%lu richViews=%lu inline=%d bubble=%@ metadata=%@ status=%ld",NSStringFromClass(root.class),NSStringFromClass([e.model class]),identityKind,(unsigned long)e.cells.count,(unsigned long)e.richViews.count,layout.inlineMetadata,WXGeometryDescription(layout.bubble),WXGeometryDescription(layout.metadata),(long)WXStatus(e));
+            }
         }
+        if (bound) { WXCommitMessageRows(table); }
     } @finally { state.rendering=NO; }
 }
 static void WXScheduleHost(WXMessageHost *state) {

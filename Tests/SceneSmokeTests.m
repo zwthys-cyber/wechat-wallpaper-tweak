@@ -189,7 +189,7 @@ static void RunSceneChecks(void) {
 @interface SceneCheckApp : UIResponder <UIApplicationDelegate> @end
 @implementation SceneCheckApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ RunSceneChecks(); exit(0); });
+    [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(__unused NSTimer *timer) { RunSceneChecks(); exit(0); }];
     return YES;
 }
 @end

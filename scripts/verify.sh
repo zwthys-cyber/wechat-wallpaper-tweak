@@ -23,7 +23,7 @@ codesign --verify --verbose=2 "$DYLIB"
 
 echo "== objc classes =="
 NM_OUT="$(nm "$DYLIB")"
-for cls in WXWallpaperGalleryViewController WXWallpaperPreviewViewController WXWallpaperBackgroundView WXOptionButton WXWallpaperPageView WXWallpaperConfig WXWallpaperItem WXColorPickerViewController; do
+for cls in WXWallpaperGalleryViewController WXWallpaperPreviewViewController WXWallpaperBackgroundView WXOptionButton WXWallpaperPageView WXWallpaperConfig WXWallpaperItem WXColorPickerViewController WXMessageHost WXMessageMetadataView WXMessageLayoutResult WXMessageTheme; do
   if ! grep -qF "_OBJC_CLASS_\$_$cls" <<<"$NM_OUT"; then
     echo "missing ObjC class: $cls" >&2
     exit 1

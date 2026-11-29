@@ -21,7 +21,8 @@ WXMessageLayoutResult *WXLayoutMessage(WXMessageLayoutInput *i) {
     CGFloat lineEnd = CGRectGetMaxX(i.lastLine);
     CGFloat space = CGRectGetMaxX(bubble) - right - m.width - gap - lineEnd;
     CGFloat extra = MAX(0, -space);
-    BOOL lineAtBottom = i.lastLineKnown && fabs(CGRectGetMaxY(i.lastLine) - CGRectGetMaxY(i.content)) < 3;
+    CGFloat leadingTolerance = MAX(3.0, MIN(6.0, i.lastLine.size.height * 0.25));
+    BOOL lineAtBottom = i.lastLineKnown && fabs(CGRectGetMaxY(i.lastLine) - CGRectGetMaxY(i.content)) <= leadingTolerance;
     BOOL canWiden = i.outgoing ? CGRectGetMinX(bubble)-extra >= CGRectGetMinX(i.available)
                               : CGRectGetMaxX(bubble)+extra <= CGRectGetMaxX(i.available);
     r.inlineMetadata = lineAtBottom && canWiden;

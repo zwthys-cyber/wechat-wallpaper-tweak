@@ -85,16 +85,19 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
     rich.frame=CGRectMake(12,10,contentWidth,richHeight); [body addSubview:rich];
     cell.viewModel=model; WXCaptureMessageModel(cell,model); return cell;
 }
-@interface WXFixtureTableSource : NSObject <UITableViewDataSource>
+@interface WXFixtureTableSource : NSObject <UITableViewDataSource,UITableViewDelegate>
+@property (nonatomic,strong) NSArray *models;
 @end
 @implementation WXFixtureTableSource
+- (instancetype)init { if ((self=[super init])) { NSMutableArray *models=[NSMutableArray array]; for (NSUInteger row=0;row<20;row++) { [models addObject:FixtureModel(900+row/2,YES)]; } _models=models; } return self; }
+- (CGFloat)tableView:(UITableView *)table heightForRowAtIndexPath:(NSIndexPath *)index { return 100; }
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 20; }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     CGFloat height=0;
-    return TextCell(0,table.bounds.size.width,index.row%2?@"后续富文本片段 🙂":@"原生分段 URL https://v.douyin.com/test/",FixtureModel(900+index.row/2,YES),&height);
+    return TextCell(0,table.bounds.size.width,index.row%2?@"后续富文本片段 🙂":@"原生分段 URL https://v.douyin.com/test/",self.models[index.row],&height);
 }
 @end
-static void DrainLayout(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]]; }
+static void DrainLayout(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]]; }
 static NSArray<UIView *> *Find(UIView *view,NSString *identifier) {
     NSMutableArray *found=[NSMutableArray array];
     if ([view.accessibilityIdentifier isEqual:identifier]) { [found addObject:view]; }
@@ -240,17 +243,18 @@ void RunMessageLayoutChecks(void) {
     // Exercise the actual table coordinator, not only its synchronous entry.
     UITableView *table=[[UITableView alloc] initWithFrame:CGRectMake(0,0,430,320) style:UITableViewStylePlain];
     table.rowHeight=100; table.estimatedRowHeight=0;
-    WXFixtureTableSource *source=[WXFixtureTableSource new]; table.dataSource=source;
+    WXFixtureTableSource *source=[WXFixtureTableSource new]; table.dataSource=source; table.delegate=source;
     UIViewController *tableController=[UIViewController new]; tableController.view=table;
     UIWindow *tableWindow=[[UIWindow alloc] initWithFrame:table.frame]; tableWindow.rootViewController=tableController;
     [tableWindow makeKeyAndVisible]; [table reloadData]; [table layoutIfNeeded]; DrainLayout();
     Require(table.visibleCells.count>0,@"real UITableView fixture has visible native cells");
+    Require([table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].size.height<100,@"verified row delegate removes native fragment padding");
     NSMutableSet *visibleIDs=[NSMutableSet set];
-    for (UITableViewCell *cell in table.visibleCells) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; }
+    for (UITableViewCell *cell in table.visibleCells) { NSIndexPath *index=[table indexPathForCell:cell]; if (index.row%2==1) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; } }
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"coalesced table hook renders one footer per visible message ID");
     [table setContentOffset:CGPointMake(0,600) animated:NO]; [table layoutIfNeeded]; DrainLayout();
     [visibleIDs removeAllObjects];
-    for (UITableViewCell *cell in table.visibleCells) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; }
+    for (UITableViewCell *cell in table.visibleCells) { NSIndexPath *index=[table indexPathForCell:cell]; if (index.row%2==1) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; } }
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"scroll replaces old entity metadata without duplicates");
     tableWindow.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; [tableWindow layoutIfNeeded]; DrainLayout();
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"system appearance refresh preserves singular metadata after scrolling");
