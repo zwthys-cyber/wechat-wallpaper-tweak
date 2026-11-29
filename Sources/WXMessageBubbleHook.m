@@ -44,6 +44,15 @@ static const BOOL WXUseTextTimeLayout = YES;
 - (NSAttributedString *)attributedText;
 - (void)setAttributedText:(NSAttributedString *)attributedText;
 @end
+
+@protocol WXRichTextViewNativeShim <NSObject>
+- (NSString *)getContent;
+- (void)setContent:(NSString *)content;
+- (void)appendStyleToEnd:(id)style;
+- (void)calculateAndUpdateFrame;
+- (CGRect)frameOfLastLine;
+- (float)getLineHeight;
+@end
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
 
@@ -623,23 +632,15 @@ static void WXLogCellTree(UIView *view, NSInteger depth, NSMutableString *output
     }
 }
 
-static id WXFindAttributedTextView(UIView *root, NSString *needle, id *fallback) {
+static id WXFindNativeRichTextView(UIView *root) {
     if (root == nil) {
         return nil;
     }
-    if ([root respondsToSelector:@selector(attributedText)] && [root respondsToSelector:@selector(setAttributedText:)]) {
-        id attributed = [(id)root attributedText];
-        if ([attributed isKindOfClass:[NSAttributedString class]]) {
-            if (needle.length > 0 && [((NSAttributedString *)attributed).string containsString:needle]) {
-                return root;
-            }
-            if (*fallback == nil) {
-                *fallback = root;
-            }
-        }
+    if ([root respondsToSelector:@selector(appendStyleToEnd:)] && [root respondsToSelector:@selector(getContent)]) {
+        return root;
     }
     for (UIView *subview in root.subviews) {
-        id result = WXFindAttributedTextView(subview, needle, fallback);
+        id result = WXFindNativeRichTextView(subview);
         if (result != nil) {
             return result;
         }
@@ -652,93 +653,99 @@ static void WXApplyRichTextTime(UIView *cellView, id viewModel) {
     if (info == nil) {
         return;
     }
-    NSString *suffix = info[@"text"];
     NSString *timeText = info[@"time"];
-    if (suffix.length == 0 || timeText.length == 0) {
+    UIFont *font = info[@"font"];
+    UIColor *color = info[@"color"];
+    if (timeText.length == 0 || ![font isKindOfClass:[UIFont class]] || ![color isKindOfClass:[UIColor class]]) {
         return;
     }
     id rich = nil;
     if ([cellView respondsToSelector:@selector(getRichTextView)]) {
         rich = [(id)cellView getRichTextView];
     }
-    id fallback = nil;
-    if ([rich isKindOfClass:[UIView class]]) {
-        id attributed = [rich respondsToSelector:@selector(attributedText)] ? [(id)rich attributedText] : nil;
-        if ([attributed isKindOfClass:[NSAttributedString class]] && [((NSAttributedString *)attributed).string containsString:timeText]) {
-            // use it
-        } else if (![attributed isKindOfClass:[NSAttributedString class]] || ![((NSAttributedString *)attributed).string containsString:timeText]) {
-            rich = nil;
-        }
-        if (rich != nil && [rich respondsToSelector:@selector(attributedText)]) {
-            fallback = rich;
-        }
+    if (![rich isKindOfClass:[UIView class]] || ![rich respondsToSelector:@selector(appendStyleToEnd:)] || ![rich respondsToSelector:@selector(getContent)]) {
+        rich = WXFindNativeRichTextView(cellView);
     }
-    if (rich == nil) {
-        rich = WXFindAttributedTextView(cellView, timeText, &fallback);
-    }
-    if (![rich isKindOfClass:[UIView class]] || ![rich respondsToSelector:@selector(attributedText)] || ![rich respondsToSelector:@selector(setAttributedText:)]) {
+    if (![rich isKindOfClass:[UIView class]] || ![rich respondsToSelector:@selector(appendStyleToEnd:)] || ![rich respondsToSelector:@selector(getContent)]) {
         static NSInteger skipLogs = 0;
-        if (skipLogs < 4) {
+        if (skipLogs < 3) {
             skipLogs++;
             NSMutableString *tree = [NSMutableString string];
             WXLogCellTree(cellView, 0, tree);
-            WXLog(@"富文本跳过: no attributed view. cellView=%@ rich=%@ time=%@\n%@",
-                  NSStringFromClass([cellView class]),
-                  rich != nil ? NSStringFromClass([rich class]) : @"nil",
-                  timeText, tree);
+            WXLog(@"富文本跳过: no RichTextView. rich=%@\n%@",
+                  rich != nil ? NSStringFromClass([rich class]) : @"nil", tree);
         }
         return;
     }
     @try {
-        NSAttributedString *attributed = [(id<WXRichTextViewShim>)rich attributedText];
-        NSRange timeRange = [attributed.string rangeOfString:timeText options:NSBackwardsSearch];
-        NSUInteger tailStart = attributed.length > 40 ? attributed.length - 40 : 0;
+        NSString *content = [(id<WXRichTextViewNativeShim>)rich getContent];
+        if (![content isKindOfClass:[NSString class]] || content.length == 0) {
+            return;
+        }
+        NSRange timeRange = [content rangeOfString:timeText options:NSBackwardsSearch];
+        NSUInteger tailStart = content.length > 40 ? content.length - 40 : 0;
         if (timeRange.location == NSNotFound || timeRange.location < tailStart) {
             static NSInteger skipLogs = 0;
-            if (skipLogs < 4) {
+            if (skipLogs < 3) {
                 skipLogs++;
-                WXLog(@"富文本跳过: time not found. rich=%@ len=%lu time=%@",
-                      NSStringFromClass([rich class]), (unsigned long)attributed.length, timeText);
+                WXLog(@"富文本跳过: time not found in RichTextView. len=%lu time=%@ content=%@",
+                      (unsigned long)content.length, timeText, content);
             }
             return;
         }
-        UIFont *font = info[@"font"];
-        UIColor *color = info[@"color"];
-        if (![font isKindOfClass:[UIFont class]] || ![color isKindOfClass:[UIColor class]]) {
-            return;
-        }
-        NSMutableAttributedString *mutable = [attributed mutableCopy];
-        if (timeRange.location > 0) {
-            unichar previous = [mutable.string characterAtIndex:timeRange.location - 1];
-            if (previous == ' ' || previous == 0x00A0) {
-                [mutable replaceCharactersInRange:NSMakeRange(timeRange.location - 1, 1) withString:@"\t"];
-            } else {
-                [mutable insertAttributedString:[[NSAttributedString alloc] initWithString:@"\t"] atIndex:timeRange.location];
-                timeRange.location += 1;
-            }
-        }
-        NSRange styledRange = NSMakeRange(timeRange.location, mutable.length - timeRange.location);
-        [mutable addAttributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: color } range:styledRange];
+        NSString *suffix = [content substringFromIndex:timeRange.location];
+        NSRange suffixRange = NSMakeRange(timeRange.location, content.length - timeRange.location);
 
-        CGFloat width = CGRectGetWidth(((UIView *)rich).bounds);
-        if (width > 10.0) {
-            NSRange paragraphRange = [mutable.string paragraphRangeForRange:styledRange];
-            NSParagraphStyle *existing = [mutable attribute:NSParagraphStyleAttributeName atIndex:paragraphRange.location effectiveRange:NULL];
-            NSMutableParagraphStyle *style = existing != nil ? [existing mutableCopy] : [[NSMutableParagraphStyle alloc] init];
-            style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:width options:@{}]];
-            style.defaultTabInterval = width;
-            [mutable addAttribute:NSParagraphStyleAttributeName value:style range:paragraphRange];
+        // Replace the large raw time with spaces so only the styled time is drawn.
+        NSMutableString *blanked = [content mutableCopy];
+        for (NSUInteger i = suffixRange.location; i < content.length; i++) {
+            [blanked replaceCharactersInRange:NSMakeRange(i, 1) withString:@" "];
         }
-        [(id<WXRichTextViewShim>)rich setAttributedText:mutable];
+        [(id<WXRichTextViewNativeShim>)rich setContent:blanked];
+
+        Class styleClass = NSClassFromString(@"TextStyle");
+        if (styleClass == Nil) {
+            return;
+        }
+        id style = [[styleClass alloc] init];
+        id<WXTextStyleShim> shim = (id<WXTextStyleShim>)style;
+        [shim setRange:suffixRange];
+        [shim setDisplayRange:suffixRange];
+        [shim setNsContent:suffix];
+        [shim setOFont:font];
+        [shim setOTextColor:color];
+        [shim setBNewLine:NO];
+        [shim setAppendedToEnd:YES];
+        [shim setEndOfContent:YES];
+        [shim setBUserInteractionEnabled:NO];
+        [shim setIsSelectable:NO];
+        [(id<WXRichTextViewNativeShim>)rich appendStyleToEnd:style];
+        [(id<WXRichTextViewNativeShim>)rich calculateAndUpdateFrame];
+
+        // Right-align the time at the last line's right edge.
+        if ([rich respondsToSelector:@selector(frameOfLastLine)]) {
+            CGRect lastLine = [(id<WXRichTextViewNativeShim>)rich frameOfLastLine];
+            CGSize timeSize = [suffix sizeWithAttributes:@{ NSFontAttributeName: font }];
+            CGFloat height = MAX(CGRectGetHeight(lastLine), timeSize.height);
+            CGRect frame = CGRectMake(CGRectGetMaxX(lastLine) - timeSize.width,
+                                      CGRectGetMinY(lastLine) + (height - timeSize.height) / 2.0,
+                                      timeSize.width, timeSize.height);
+            if ([style respondsToSelector:@selector(setFrame:)]) {
+                [style setFrame:frame];
+            }
+            if ([style respondsToSelector:@selector(setDrawFrame:)]) {
+                [style setDrawFrame:frame];
+            }
+        }
         [(UIView *)rich setNeedsDisplay];
         [(UIView *)rich setNeedsLayout];
 
         static NSInteger logCount = 0;
         if (logCount < 6) {
             logCount++;
-            WXLog(@"富文本时间: rich=%@ bounds=%@ len=%lu timeRange=%@ font=%.1f",
-                  NSStringFromClass([rich class]), WXGeometryDescription(((UIView *)rich).bounds),
-                  (unsigned long)attributed.length, NSStringFromRange(styledRange), font.pointSize);
+            WXLog(@"富文本时间: rich=%@ contentLen=%lu suffixRange=%@ suffix=%@ font=%.1f",
+                  NSStringFromClass([rich class]), (unsigned long)content.length,
+                  NSStringFromRange(suffixRange), suffix, font.pointSize);
         }
     } @catch (NSException *exception) {
         WXLogException(exception, @"WXApplyRichTextTime");
