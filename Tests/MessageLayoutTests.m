@@ -87,9 +87,11 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
 }
 static void NarrowNativeTail(ChatTableViewCell *cell) {
     UIView *body=((TextMessageCellView *)cell.cellView).bubble.superview;
-    CGRect frame=body.frame; frame.size.width=140; frame.origin.x=cell.bounds.size.width-64-frame.size.width; body.frame=frame;
+    CGFloat width=20;
+    for (UIView *child in body.subviews) { if ([child isKindOfClass:RichTextView.class]) { width=MAX(width,ceil(((RichTextView *)child).attributedText.size.width)); } }
+    CGRect frame=body.frame; frame.size.width=width+24; frame.origin.x=cell.bounds.size.width-64-frame.size.width; body.frame=frame;
     ((TextMessageCellView *)cell.cellView).bubble.frame=body.bounds;
-    for (UIView *child in body.subviews) { if ([child isKindOfClass:RichTextView.class]) { CGRect text=child.frame; text.size.width=116; child.frame=text; } }
+    for (UIView *child in body.subviews) { if ([child isKindOfClass:RichTextView.class]) { CGRect text=child.frame; text.size.width=width; child.frame=text; } }
 }
 @interface WXFixtureTableSource : NSObject <UITableViewDataSource,UITableViewDelegate>
 @property (nonatomic,strong) NSArray *models;
