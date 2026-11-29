@@ -12,47 +12,18 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 - (BOOL)isShowSendFailView;
 - (BOOL)isShowSendingView;
 - (void)setViewModel:(id)viewModel;
-- (NSAttributedString *)contentText;
-- (NSAttributedString *)originContentText;
 - (UIFont *)contentTextFont;
-- (CGFloat)labelWidth;
-- (void)resetLayoutCache;
+@end
+
+@protocol WXRichTextViewLayoutShim <NSObject>
+- (CGRect)frameOfLastLine;
+- (float)getLineHeight;
 @end
 
 static NSString * const WXMessageBubbleInfoKey = @"WXChatWallpaper.bubbleInfoEnabled";
 static NSString * const WXMessageBubbleStatusModeKey = @"WXChatWallpaper.bubbleStatusMode";
 static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBubbles";
 static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
-static const BOOL WXUseTextTimeLayout = YES;
-
-@protocol WXTextStyleShim <NSObject>
-- (void)setRange:(NSRange)range;
-- (void)setDisplayRange:(NSRange)range;
-- (void)setNsContent:(id)content;
-- (void)setOFont:(id)font;
-- (void)setOTextColor:(id)color;
-- (void)setBNewLine:(BOOL)newLine;
-- (void)setAppendedToEnd:(BOOL)appended;
-- (void)setEndOfContent:(BOOL)end;
-- (void)setBUserInteractionEnabled:(BOOL)enabled;
-- (void)setIsSelectable:(BOOL)selectable;
-- (void)setFrame:(CGRect)frame;
-- (void)setDrawFrame:(CGRect)frame;
-@end
-
-@protocol WXRichTextViewShim <NSObject>
-- (NSAttributedString *)attributedText;
-- (void)setAttributedText:(NSAttributedString *)attributedText;
-@end
-
-@protocol WXRichTextViewNativeShim <NSObject>
-- (NSString *)getContent;
-- (void)setContent:(NSString *)content;
-- (void)appendStyleToEnd:(id)style;
-- (void)calculateAndUpdateFrame;
-- (CGRect)frameOfLastLine;
-- (float)getLineHeight;
-@end
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
 
@@ -198,63 +169,11 @@ static NSString *WXStatusText(id viewModel, BOOL sender, BOOL replied) {
     }
 }
 
+#pragma mark - Reply map (conversation)
+
 static NSString *WXConversationKeyForMessage(id message, BOOL sender);
 static NSTimeInterval WXLatestIncomingForKey(NSString *key);
 static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp);
-
-static NSString *WXTimeSuffixForViewModel(id viewModel,
-                                          NSString **timeOut,
-                                          NSString **statusOut,
-                                          UIFont **fontOut,
-                                          UIColor **colorOut) {
-    if (timeOut) { *timeOut = nil; }
-    if (statusOut) { *statusOut = nil; }
-    if (fontOut) { *fontOut = nil; }
-    if (colorOut) { *colorOut = nil; }
-
-    id message = nil;
-    if ([viewModel respondsToSelector:@selector(messageWrap)]) {
-        message = [viewModel messageWrap];
-    }
-    BOOL sender = NO;
-    if ([viewModel respondsToSelector:@selector(isSender)]) {
-        sender = [viewModel isSender];
-    }
-    NSTimeInterval timestamp = message != nil ? WXMessageTimestamp(message) : 0.0;
-    if (message == nil || timestamp <= 0.0) {
-        return nil;
-    }
-
-    NSString *key = WXConversationKeyForMessage(message, sender);
-    if (!sender) {
-        WXNoteIncomingForKey(key, timestamp);
-    }
-    BOOL replied = sender && WXLatestIncomingForKey(key) > timestamp;
-    NSString *status = WXStatusText(viewModel, sender, replied);
-    NSString *time = WXFormatTime(timestamp);
-    NSString *timeAndStatus = status.length > 0
-        ? [NSString stringWithFormat:@"%@ %@", time, status]
-        : time;
-
-    UIFont *baseFont = nil;
-    if ([viewModel respondsToSelector:@selector(contentTextFont)]) {
-        baseFont = [viewModel contentTextFont];
-    }
-    if (![baseFont isKindOfClass:[UIFont class]]) {
-        baseFont = [UIFont systemFontOfSize:17.0];
-    }
-    CGFloat timePointSize = MAX(9.0, round(baseFont.pointSize * 0.66));
-    UIFont *font = [baseFont fontWithSize:timePointSize] ?: [UIFont systemFontOfSize:timePointSize];
-    UIColor *color = [UIColor secondaryLabelColor];
-
-    if (timeOut) { *timeOut = time; }
-    if (statusOut) { *statusOut = status ?: @""; }
-    if (fontOut) { *fontOut = font; }
-    if (colorOut) { *colorOut = color; }
-    return [NSString stringWithFormat:@" %@", timeAndStatus];
-}
-
-#pragma mark - Reply map (conversation)
 
 static NSMutableDictionary<NSString *, NSNumber *> *WXConversationIncomingMap(void) {
     static NSMutableDictionary<NSString *, NSNumber *> *map = nil;
@@ -315,141 +234,87 @@ static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp) {
     }
 }
 
-static id (*WXOriginalContentText)(id, SEL) = NULL;
-static id (*WXOriginalOriginContentText)(id, SEL) = NULL;
-static id (*WXOriginalVisibleTextContent)(id, SEL) = NULL;
-static NSInteger WXTextHookDebugCount = 0;
+#pragma mark - Timestamp style
 
-static void WXLogTextObject(id viewModel, id original, NSString *context) {
-    if (WXTextHookDebugCount < 10) {
-        WXTextHookDebugCount++;
-        WXLog(@"%@: vm=%@ result=%@ len=%@", context,
-              NSStringFromClass([viewModel class]),
-              original != nil ? NSStringFromClass([original class]) : @"nil",
-              [original respondsToSelector:@selector(length)] ? @([original length]) : @"-");
+@interface WXTimestampStyle : NSObject
+@property (nonatomic, copy) NSString *time;
+@property (nonatomic, copy) NSString *status;
+@property (nonatomic, copy) NSString *text;
+@property (nonatomic, strong) UIFont *font;
+@property (nonatomic, strong) UIColor *color;
+@end
+
+@implementation WXTimestampStyle
+@end
+
+static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
+    id message = nil;
+    if ([viewModel respondsToSelector:@selector(messageWrap)]) {
+        message = [viewModel messageWrap];
     }
+    BOOL sender = NO;
+    if ([viewModel respondsToSelector:@selector(isSender)]) {
+        sender = [viewModel isSender];
+    }
+    NSTimeInterval timestamp = message != nil ? WXMessageTimestamp(message) : 0.0;
+    if (message == nil || timestamp <= 0.0) {
+        return nil;
+    }
+
+    NSString *key = WXConversationKeyForMessage(message, sender);
+    if (!sender) {
+        WXNoteIncomingForKey(key, timestamp);
+    }
+    BOOL replied = sender && WXLatestIncomingForKey(key) > timestamp;
+    NSString *status = WXStatusText(viewModel, sender, replied);
+    NSString *time = WXFormatTime(timestamp);
+
+    UIFont *baseFont = nil;
+    if ([viewModel respondsToSelector:@selector(contentTextFont)]) {
+        baseFont = [viewModel contentTextFont];
+    }
+    if (![baseFont isKindOfClass:[UIFont class]]) {
+        baseFont = [UIFont systemFontOfSize:17.0];
+    }
+    CGFloat size = MAX(11.0, MIN(12.0, round(baseFont.pointSize * 0.7)));
+    UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightRegular];
+
+    UIColor *color = nil;
+    if ([status isEqualToString:@"!"]) {
+        color = [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0];
+    } else if (sender) {
+        color = dark ? [UIColor colorWithRed:0.58 green:0.80 blue:0.50 alpha:1.0]
+                     : [UIColor colorWithRed:0.16 green:0.45 blue:0.24 alpha:1.0];
+    } else {
+        color = dark ? [UIColor colorWithRed:0.72 green:0.72 blue:0.76 alpha:1.0]
+                     : [UIColor colorWithRed:0.55 green:0.55 blue:0.58 alpha:1.0];
+    }
+
+    WXTimestampStyle *style = [[WXTimestampStyle alloc] init];
+    style.time = time;
+    style.status = status ?: @"";
+    style.text = status.length > 0 ? [NSString stringWithFormat:@"%@ %@", time, status] : time;
+    style.font = font;
+    style.color = color;
+    return style;
 }
 
-static id WXContentTextHook(id self, SEL _cmd) {
-    id original = WXOriginalContentText != NULL ? WXOriginalContentText(self, _cmd) : nil;
-    WXLogTextObject(self, original, @"contentText");
-    if (!WXMessageBubbleInfoEnabled() || ![original isKindOfClass:[NSString class]] || [original length] == 0) {
-        return original;
-    }
-    @try {
-        NSString *suffix = WXTimeSuffixForViewModel(self, NULL, NULL, NULL, NULL);
-        if (suffix == nil || [original hasSuffix:suffix]) {
-            return original;
-        }
-        return [original stringByAppendingString:suffix];
-    } @catch (NSException *exception) {
-        WXLogException(exception, @"TextMessageViewModel contentText hook");
-    }
-    return original;
-}
+#pragma mark - Rich text measurement
 
-static id WXOriginContentTextHook(id self, SEL _cmd) {
-    id original = WXOriginalOriginContentText != NULL ? WXOriginalOriginContentText(self, _cmd) : nil;
-    WXLogTextObject(self, original, @"originContentText(log only)");
-    return original;
-}
-
-
-static id (*WXOriginalContentTextStyles)(id, SEL) = NULL;
-
-static id WXContentTextStylesHook(id self, SEL _cmd) {
-    id original = WXOriginalContentTextStyles != NULL ? WXOriginalContentTextStyles(self, _cmd) : nil;
-    if (!WXMessageBubbleInfoEnabled()) {
-        return original;
-    }
-    @try {
-        NSString *content = nil;
-        if ([self respondsToSelector:@selector(contentText)]) {
-            id value = [(id)self contentText];
-            if ([value isKindOfClass:[NSString class]]) {
-                content = value;
-            }
-        }
-        if (content == nil || content.length == 0) {
-            return original;
-        }
-        NSString *time = nil;
-        NSString *status = nil;
-        UIFont *font = nil;
-        UIColor *color = nil;
-        NSString *suffix = WXTimeSuffixForViewModel(self, &time, &status, &font, &color);
-        if (suffix == nil || ![content hasSuffix:suffix]) {
-            return original;
-        }
-        NSRange range = NSMakeRange(content.length - suffix.length, suffix.length);
-        Class styleClass = NSClassFromString(@"TextStyle");
-        if (styleClass == Nil) {
-            return original;
-        }
-        id style = [[styleClass alloc] init];
-        id<WXTextStyleShim> shim = (id<WXTextStyleShim>)style;
-        [shim setRange:range];
-        [shim setDisplayRange:range];
-        [shim setNsContent:suffix];
-        [shim setOFont:font];
-        [shim setOTextColor:color];
-        [shim setBNewLine:NO];
-        [shim setAppendedToEnd:YES];
-        [shim setEndOfContent:YES];
-        [shim setBUserInteractionEnabled:NO];
-        [shim setIsSelectable:NO];
-
-        NSMutableArray *array = [original isKindOfClass:[NSArray class]]
-            ? [original mutableCopy]
-            : [NSMutableArray array];
-        [array addObject:style];
-        static NSInteger logCount = 0;
-        if (logCount < 6) {
-            logCount++;
-            WXLog(@"contentTextStyles: original=%@ count=%lu styleRange=%@ time=%@ status=%@ font=%.1f",
-                  original != nil ? NSStringFromClass([original class]) : @"nil",
-                  (unsigned long)[array count], NSStringFromRange(range), time, status, font.pointSize);
-        }
-        return array;
-    } @catch (NSException *exception) {
-        WXLogException(exception, @"contentTextStyles hook");
-    }
-    return original;
-}
-
-static id WXVisibleTextContentHook(id self, SEL _cmd) {
-    id original = WXOriginalVisibleTextContent != NULL ? WXOriginalVisibleTextContent(self, _cmd) : nil;
-    WXLogTextObject(self, original, @"visibleTextContent(log only)");
-    return original;
-}
-
-
-static void WXLogCellTree(UIView *view, NSInteger depth, NSMutableString *output) {
-    if (depth > 4 || view == nil) {
-        return;
-    }
-    NSString *indent = [@"" stringByPaddingToLength:(NSUInteger)(depth * 2) withString:@" " startingAtIndex:0];
-    id attributed = nil;
-    if ([view respondsToSelector:@selector(attributedText)]) {
-        attributed = [(id)view attributedText];
-    }
-    [output appendFormat:@"%@%@ %@ attr=%@\n", indent, NSStringFromClass([view class]),
-        WXGeometryDescription(view.frame),
-        [attributed isKindOfClass:[NSAttributedString class]] ? @([attributed length]) : @"-"];
-    for (UIView *subview in view.subviews) {
-        WXLogCellTree(subview, depth + 1, output);
-    }
-}
-
-static id WXFindNativeRichTextView(UIView *root) {
+static UIView *WXFindRichTextView(UIView *root) {
     if (root == nil) {
         return nil;
     }
-    if ([root respondsToSelector:@selector(appendStyleToEnd:)] && [root respondsToSelector:@selector(getContent)]) {
+    static Class richClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        richClass = NSClassFromString(@"RichTextView");
+    });
+    if (richClass != Nil && [root isKindOfClass:richClass]) {
         return root;
     }
     for (UIView *subview in root.subviews) {
-        id result = WXFindNativeRichTextView(subview);
+        UIView *result = WXFindRichTextView(subview);
         if (result != nil) {
             return result;
         }
@@ -457,197 +322,20 @@ static id WXFindNativeRichTextView(UIView *root) {
     return nil;
 }
 
-static void WXApplyRichTextTime(UIView *cellView, id viewModel) {
-    NSString *timeText = nil;
-    NSString *status = nil;
-    UIFont *font = nil;
-    UIColor *color = nil;
-    NSString *suffix = WXTimeSuffixForViewModel(viewModel, &timeText, &status, &font, &color);
-    if (suffix == nil) {
-        return;
-    }
-
-    id rich = nil;
-    if ([cellView respondsToSelector:@selector(getRichTextView)]) {
-        rich = [(id)cellView getRichTextView];
-    }
-    if (![rich isKindOfClass:[UIView class]] || ![rich respondsToSelector:@selector(appendStyleToEnd:)] || ![rich respondsToSelector:@selector(getContent)]) {
-        rich = WXFindNativeRichTextView(cellView);
-    }
-    static NSInteger entryLogs = 0;
-    if (entryLogs < 6) {
-        entryLogs++;
-        WXLog(@"富文本入口: vm=%@ cellView=%@ rich=%@ time=%@ status=%@",
-              NSStringFromClass([viewModel class]), NSStringFromClass([cellView class]),
-              rich != nil ? NSStringFromClass([rich class]) : @"nil", timeText, status);
-    }
-    if (![rich isKindOfClass:[UIView class]] || ![rich respondsToSelector:@selector(appendStyleToEnd:)] || ![rich respondsToSelector:@selector(getContent)]) {
-        static NSInteger skipLogs = 0;
-        if (skipLogs < 3) {
-            skipLogs++;
-            NSMutableString *tree = [NSMutableString string];
-            WXLogCellTree(cellView, 0, tree);
-            WXLog(@"富文本跳过: no RichTextView. rich=%@\n%@",
-                  rich != nil ? NSStringFromClass([rich class]) : @"nil", tree);
-        }
-        return;
-    }
-    @try {
-        NSString *content = [(id<WXRichTextViewNativeShim>)rich getContent];
-        if (![content isKindOfClass:[NSString class]] || content.length == 0) {
-            return;
-        }
-        static NSInteger contentLogs = 0;
-        if (contentLogs < 6) {
-            contentLogs++;
-            WXLog(@"富文本内容: rich=%@ len=%lu content=%@",
-                  NSStringFromClass([rich class]), (unsigned long)content.length, content);
-        }
-        if (![content hasSuffix:suffix]) {
-            return;
-        }
-        NSRange suffixRange = NSMakeRange(content.length - suffix.length, suffix.length);
-
-        NSMutableString *blanked = [content mutableCopy];
-        for (NSUInteger i = suffixRange.location; i < content.length; i++) {
-            [blanked replaceCharactersInRange:NSMakeRange(i, 1) withString:@" "];
-        }
-        [(id<WXRichTextViewNativeShim>)rich setContent:blanked];
-
-        Class styleClass = NSClassFromString(@"TextStyle");
-        if (styleClass == Nil) {
-            WXLog(@"富文本跳过: TextStyle missing");
-            return;
-        }
-        id style = [[styleClass alloc] init];
-        id<WXTextStyleShim> shim = (id<WXTextStyleShim>)style;
-        [shim setRange:suffixRange];
-        [shim setDisplayRange:suffixRange];
-        [shim setNsContent:suffix];
-        [shim setOFont:font];
-        [shim setOTextColor:color];
-        [shim setBNewLine:NO];
-        [shim setAppendedToEnd:YES];
-        [shim setEndOfContent:YES];
-        [shim setBUserInteractionEnabled:NO];
-        [shim setIsSelectable:NO];
-        [(id<WXRichTextViewNativeShim>)rich appendStyleToEnd:style];
-        [(id<WXRichTextViewNativeShim>)rich calculateAndUpdateFrame];
-
-        if ([rich respondsToSelector:@selector(frameOfLastLine)]) {
-            CGRect lastLine = [(id<WXRichTextViewNativeShim>)rich frameOfLastLine];
-            CGSize timeSize = [suffix sizeWithAttributes:@{ NSFontAttributeName: font }];
-            CGFloat height = MAX(CGRectGetHeight(lastLine), timeSize.height);
-            CGRect frame = CGRectMake(CGRectGetMaxX(lastLine) - timeSize.width,
-                                      CGRectGetMinY(lastLine) + (height - timeSize.height) / 2.0,
-                                      timeSize.width, timeSize.height);
-            if ([style respondsToSelector:@selector(setFrame:)]) {
-                [style setFrame:frame];
+static CGRect WXLastLineRect(UIView *rich) {
+    if ([rich respondsToSelector:@selector(frameOfLastLine)]) {
+        @try {
+            CGRect rect = [(id<WXRichTextViewLayoutShim>)rich frameOfLastLine];
+            if (rect.size.width > 0.5 && rect.size.height > 0.5) {
+                return rect;
             }
-            if ([style respondsToSelector:@selector(setDrawFrame:)]) {
-                [style setDrawFrame:frame];
-            }
-            static NSInteger frameLogs = 0;
-            if (frameLogs < 6) {
-                frameLogs++;
-                WXLog(@"富文本定位: rich=%@ lastLine=%@ timeSize=%.1fx%.1f frame=%@",
-                      NSStringFromClass([rich class]), WXGeometryDescription(lastLine),
-                      timeSize.width, timeSize.height, WXGeometryDescription(frame));
-            }
-        }
-        [(UIView *)rich setNeedsDisplay];
-        [(UIView *)rich setNeedsLayout];
-
-        static NSInteger logCount = 0;
-        if (logCount < 6) {
-            logCount++;
-            WXLog(@"富文本时间: rich=%@ contentLen=%lu suffixRange=%@ suffix=%@ font=%.1f",
-                  NSStringFromClass([rich class]), (unsigned long)content.length,
-                  NSStringFromRange(suffixRange), suffix, font.pointSize);
-        }
-    } @catch (NSException *exception) {
-        WXLogException(exception, @"WXApplyRichTextTime");
-    }
-}
-
-static void WXRemoveTimeLabel(UIView *cellView) {
-    UIView *label = [cellView viewWithTag:WXTimeLabelTag];
-    [label removeFromSuperview];
-}
-
-static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView, id bubble, double timestamp) {
-    if (WXMessageBubbleDebugLogCount >= 10) {
-        return;
-    }
-    WXMessageBubbleDebugLogCount++;
-    WXLog(@"气泡标签跳过: reason=%@ cell=%@ vm=%@ cellView=%@ bubble=%@ time=%.0f",
-          reason,
-          NSStringFromClass([cell class]),
-          viewModel != nil ? NSStringFromClass([viewModel class]) : @"nil",
-          cellView != nil ? NSStringFromClass([cellView class]) : @"nil",
-          bubble != nil ? NSStringFromClass([bubble class]) : @"nil",
-          timestamp);
-}
-
-
-
-#pragma mark - Reply heuristic
-
-static NSMapTable<UITableView *, NSNumber *> *WXLatestIncomingMap(void) {
-    static NSMapTable<UITableView *, NSNumber *> *map = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        map = [NSMapTable weakToStrongObjectsMapTable];
-    });
-    return map;
-}
-
-static UITableView *WXTableViewForCell(id cell) {
-    if (![cell isKindOfClass:[UIView class]]) {
-        return nil;
-    }
-    UIView *view = (UIView *)cell;
-    while (view != nil) {
-        if ([view isKindOfClass:[UITableView class]]) {
-            return (UITableView *)view;
-        }
-        view = view.superview;
-    }
-    return nil;
-}
-
-static NSTimeInterval WXLatestIncomingTimestamp(UITableView *table) {
-    if (table == nil) {
-        return 0.0;
-    }
-    NSNumber *value = [WXLatestIncomingMap() objectForKey:table];
-    return value != nil ? value.doubleValue : 0.0;
-}
-
-static void WXNoteIncomingTimestamp(UITableView *table, NSTimeInterval timestamp) {
-    if (table == nil || timestamp <= 0.0) {
-        return;
-    }
-    BOOL increased = NO;
-    @synchronized (WXLatestIncomingMap()) {
-        NSNumber *value = [WXLatestIncomingMap() objectForKey:table];
-        if (value == nil || timestamp > value.doubleValue) {
-            [WXLatestIncomingMap() setObject:@(timestamp) forKey:table];
-            increased = YES;
+        } @catch (__unused NSException *exception) {
         }
     }
-    if (!increased) {
-        return;
-    }
-    dispatch_async(dispatch_get_main_queue(), ^{
-        for (UITableViewCell *cell in table.visibleCells) {
-            [cell setNeedsLayout];
-        }
-    });
+    return rich.bounds;
 }
 
 #pragma mark - Rounded bubble
-
 
 static NSCache<NSString *, UIImage *> *WXBubbleImageCache(void) {
     static NSCache<NSString *, UIImage *> *cache = nil;
@@ -745,8 +433,136 @@ static void WXApplyRoundedBubbleStyle(UIView *cellView, UIView *bubbleView, BOOL
     imageView.contentMode = UIViewContentModeScaleToFill;
 }
 
-#pragma mark - Label update
+#pragma mark - Timestamp label
 
+static void WXRemoveTimeLabel(UIView *cellView) {
+    UIView *label = [cellView viewWithTag:WXTimeLabelTag];
+    [label removeFromSuperview];
+}
+
+static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView, id bubble, double timestamp) {
+    if (WXMessageBubbleDebugLogCount >= 10) {
+        return;
+    }
+    WXMessageBubbleDebugLogCount++;
+    WXLog(@"时间戳跳过: reason=%@ cell=%@ vm=%@ cellView=%@ bubble=%@ time=%.0f",
+          reason,
+          NSStringFromClass([cell class]),
+          viewModel != nil ? NSStringFromClass([viewModel class]) : @"nil",
+          cellView != nil ? NSStringFromClass([cellView class]) : @"nil",
+          bubble != nil ? NSStringFromClass([bubble class]) : @"nil",
+          timestamp);
+}
+
+static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sender, WXTimestampStyle *style) {
+    if (style == nil) {
+        return;
+    }
+
+    // The bubble body is the container holding the background image; using it
+    // avoids the chat-tail asymmetry of the bg image itself.
+    UIView *bubbleBody = bubbleView.superview ?: bubbleView;
+    CGRect bubbleRect = [bubbleBody convertRect:bubbleBody.bounds toView:cellView];
+
+    UIView *rich = nil;
+    if ([cellView respondsToSelector:@selector(getRichTextView)]) {
+        id value = [(id)cellView getRichTextView];
+        if ([value isKindOfClass:[UIView class]]) {
+            rich = value;
+        }
+    }
+    if (rich == nil) {
+        rich = WXFindRichTextView(cellView);
+    }
+
+    CGRect richRect = CGRectZero;
+    CGRect lastLineRect = CGRectZero;
+    if (rich != nil) {
+        richRect = [rich convertRect:rich.bounds toView:cellView];
+        lastLineRect = [rich convertRect:WXLastLineRect(rich) toView:cellView];
+    }
+    if (CGRectIsEmpty(lastLineRect)) {
+        lastLineRect = richRect;
+    }
+    if (CGRectIsEmpty(richRect)) {
+        richRect = bubbleRect;
+    }
+
+    CGSize measured = [style.text sizeWithAttributes:@{ NSFontAttributeName: style.font }];
+    CGFloat tsWidth = ceil(measured.width);
+    CGFloat tsHeight = ceil(measured.height);
+
+    // Insets derived from the measured text area, never hard-coded offsets.
+    CGFloat rightInset = bubbleRect.maxX - richRect.maxX;
+    CGFloat bottomInset = bubbleRect.maxY - richRect.maxY;
+    if (rightInset < 4.0) {
+        rightInset = 10.0;
+    }
+    if (bottomInset < 4.0) {
+        bottomInset = 8.0;
+    }
+
+    CGFloat gap = 4.0;
+    CGFloat trailingSpace = (bubbleRect.maxX - rightInset) - lastLineRect.maxX;
+
+    // Default: bottom-right of the bubble, just under the text baseline.
+    CGFloat x = bubbleRect.maxX - rightInset - tsWidth;
+    CGFloat y = bubbleRect.maxY - bottomInset - tsHeight;
+
+    // If the last text line leaves enough room, keep the timestamp inline.
+    BOOL inline = trailingSpace >= tsWidth + gap;
+    if (inline) {
+        x = lastLineRect.maxX + gap;
+        y = lastLineRect.minY + (lastLineRect.height - tsHeight) * 0.5 + 1.0;
+    }
+
+    // Stay inside the bubble.
+    CGFloat minX = bubbleRect.minX + 3.0;
+    CGFloat maxX = bubbleRect.maxX - 3.0 - tsWidth;
+    CGFloat minY = bubbleRect.minY + 1.0;
+    CGFloat maxY = bubbleRect.maxY - 1.0 - tsHeight;
+    if (maxX < minX) {
+        maxX = minX;
+    }
+    if (maxY < minY) {
+        maxY = minY;
+    }
+    x = MAX(minX, MIN(x, maxX));
+    y = MAX(minY, MIN(y, maxY));
+
+    UILabel *label = (UILabel *)[cellView viewWithTag:WXTimeLabelTag];
+    if (label == nil) {
+        label = [[UILabel alloc] initWithFrame:CGRectZero];
+        label.tag = WXTimeLabelTag;
+        label.textAlignment = NSTextAlignmentRight;
+        label.numberOfLines = 1;
+        label.userInteractionEnabled = NO;
+        label.isAccessibilityElement = NO;
+        label.backgroundColor = [UIColor clearColor];
+        label.lineBreakMode = NSLineBreakByClipping;
+        [cellView addSubview:label];
+    }
+    label.text = style.text;
+    label.font = style.font;
+    label.textColor = style.color;
+    label.hidden = NO;
+    label.frame = CGRectMake(x, y, tsWidth, tsHeight);
+    [cellView bringSubviewToFront:label];
+
+    if (WXMessageBubbleDebugLogCount < 8) {
+        WXMessageBubbleDebugLogCount++;
+        WXLog(@"时间戳: sender=%d text=%@ font=%.1f inline=%d bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
+              sender,
+              style.text, style.font.pointSize, inline,
+              WXGeometryDescription(bubbleRect),
+              WXGeometryDescription(richRect),
+              WXGeometryDescription(lastLineRect),
+              tsWidth, tsHeight,
+              WXGeometryDescription(label.frame));
+    }
+}
+
+#pragma mark - Cell update
 
 static void WXUpdateTimeLabelForCell(id cell) {
     if (WXMessageBubbleHookDisabled) {
@@ -799,94 +615,14 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
 
-    id message = nil;
-    if ([viewModel respondsToSelector:@selector(messageWrap)]) {
-        message = [viewModel messageWrap];
-    }
-    if (message == nil) {
-        WXRemoveTimeLabel(cellView);
-        WXLogBubbleSkip(cell, @"no messageWrap", viewModel, cellView, bubbleView, 0);
-        return;
-    }
-
-    NSTimeInterval timestamp = WXMessageTimestamp(message);
-    if (timestamp <= 0.0) {
-        WXRemoveTimeLabel(cellView);
-        WXLogBubbleSkip(cell, @"no timestamp", viewModel, cellView, bubbleView, 0);
-        return;
-    }
-
-    UITableView *tableView = WXTableViewForCell(cell);
-    if (!sender) {
-        WXNoteIncomingTimestamp(tableView, timestamp);
-        WXNoteIncomingForKey(WXConversationKeyForMessage(message, sender), timestamp);
-    }
-    WXApplyRichTextTime(cellView, viewModel);
-
-    if (WXUseTextTimeLayout) {
-        return;
-    }
-    NSTimeInterval latestIncoming = WXLatestIncomingTimestamp(tableView);
-    BOOL replied = sender && latestIncoming > timestamp;
-
-    NSString *timeText = WXFormatTime(timestamp);
-    NSString *statusText = WXStatusText(viewModel, sender, replied);
-    NSString *text = statusText.length > 0 ? [NSString stringWithFormat:@"%@ %@", timeText, statusText] : timeText;
-
     BOOL dark = cellView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    CGFloat rightInset = sender ? 18.0 : 16.0;
-    CGFloat bottomInset = 8.0;
-    CGFloat labelHeight = 13.0;
-    CGFloat maxWidth = 120.0;
-
-    UILabel *label = (UILabel *)[cellView viewWithTag:WXTimeLabelTag];
-    if (label == nil) {
-        label = [[UILabel alloc] initWithFrame:CGRectZero];
-        label.tag = WXTimeLabelTag;
-        label.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightRegular];
-        label.textAlignment = NSTextAlignmentRight;
-        label.numberOfLines = 1;
-        label.userInteractionEnabled = NO;
-        label.isAccessibilityElement = NO;
-        label.backgroundColor = [UIColor clearColor];
-        [cellView addSubview:label];
-    }
-    label.text = text;
-    if ([statusText isEqualToString:@"!"]) {
-        label.textColor = [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0];
-    } else if (dark) {
-        label.textColor = sender ? [UIColor colorWithWhite:0.90 alpha:0.85] : [UIColor colorWithWhite:0.75 alpha:1.0];
-    } else {
-        label.textColor = sender ? [UIColor colorWithWhite:0.36 alpha:1.0] : [UIColor colorWithWhite:0.62 alpha:1.0];
-    }
-
-    CGRect bubbleRect = [bubbleView convertRect:bubbleView.bounds toView:cellView];
-    CGSize textSize = [label sizeThatFits:CGSizeMake(maxWidth, labelHeight)];
-    CGFloat width = MIN(maxWidth, ceil(textSize.width));
-    CGFloat x = CGRectGetMaxX(bubbleRect) - width - rightInset;
-    CGFloat y = CGRectGetMaxY(bubbleRect) - labelHeight - bottomInset;
-    if (CGRectGetWidth(bubbleRect) < width + rightInset + 8.0 || CGRectGetHeight(bubbleRect) < 22.0 ||
-        x < CGRectGetMinX(bubbleRect) + 4.0 || y < CGRectGetMinY(bubbleRect) + 4.0) {
-        label.hidden = YES;
-        WXLogBubbleSkip(cell, @"bubble too small", viewModel, cellView, bubbleView, timestamp);
+    WXTimestampStyle *style = WXMakeTimestampStyle(viewModel, dark);
+    if (style == nil) {
+        WXRemoveTimeLabel(cellView);
         return;
     }
-    label.hidden = NO;
-    label.frame = CGRectMake(x, y, width, labelHeight);
-    [cellView bringSubviewToFront:label];
 
-    if (WXMessageBubbleDebugLogCount < 6) {
-        WXMessageBubbleDebugLogCount++;
-        WXLog(@"气泡标签: cell=%@ cellView=%@ bubble=%@ vm=%@ msg=%@ bubbleFrame=%@ labelFrame=%@ time=%@ sender=%d text=%@",
-              NSStringFromClass([cell class]),
-              NSStringFromClass([cellView class]),
-              NSStringFromClass([bubbleView class]),
-              NSStringFromClass([viewModel class]),
-              NSStringFromClass([message class]),
-              WXGeometryDescription(bubbleRect),
-              WXGeometryDescription(label.frame),
-              timeText, sender, text);
-    }
+    WXApplyTimestampLabel(cellView, bubbleView, sender, style);
 }
 
 #pragma mark - Swizzles
@@ -955,21 +691,6 @@ void WXInstallMessageBubbleHooks(void) {
     WXSwizzleInstanceMethod(cellClass, @selector(setViewModel:), (IMP)WXCellSetViewModel, (IMP *)&WXOriginalSetViewModel);
     WXSwizzleInstanceMethod(cellClass, @selector(layoutSubviews), (IMP)WXCellLayoutSubviews, (IMP *)&WXOriginalCellLayoutSubviews);
 
-    Class textViewModelClass = NSClassFromString(@"TextMessageViewModel");
-    if (textViewModelClass != Nil) {
-        Method contentMethod = class_getInstanceMethod(textViewModelClass, @selector(contentText));
-        Method originMethod = class_getInstanceMethod(textViewModelClass, @selector(originContentText));
-        Method visibleMethod = class_getInstanceMethod(textViewModelClass, @selector(visibleTextContent));
-        WXLog(@"TextMessageViewModel methods: content=%p type=%s origin=%p visible=%p",
-              contentMethod, contentMethod != NULL ? method_getTypeEncoding(contentMethod) : "",
-              originMethod, visibleMethod);
-        WXSwizzleInstanceMethod(textViewModelClass, @selector(contentText), (IMP)WXContentTextHook, (IMP *)&WXOriginalContentText);
-        WXSwizzleInstanceMethod(textViewModelClass, @selector(originContentText), (IMP)WXOriginContentTextHook, (IMP *)&WXOriginalOriginContentText);
-        WXSwizzleInstanceMethod(textViewModelClass, @selector(visibleTextContent), (IMP)WXVisibleTextContentHook, (IMP *)&WXOriginalVisibleTextContent);
-        WXSwizzleInstanceMethod(textViewModelClass, @selector(contentTextStyles), (IMP)WXContentTextStylesHook, (IMP *)&WXOriginalContentTextStyles);
-    } else {
-        WXLog(@"TextMessageViewModel not found");
-    }
     installed = YES;
     dispatch_once(&observerOnce, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:WXMessageBubbleSettingsDidChangeNotification
