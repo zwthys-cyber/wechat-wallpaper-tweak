@@ -215,7 +215,7 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
     if (![baseFont isKindOfClass:[UIFont class]]) {
         baseFont = [UIFont systemFontOfSize:17.0];
     }
-    CGFloat size = MAX(11.0, MIN(12.0, floor(baseFont.pointSize * 11.0 / 17.0)));
+    CGFloat size = MAX(9.0, MIN(11.0, floor(baseFont.pointSize * 10.0 / 17.0)));
     UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightRegular];
 
     UIColor *color = nil;

@@ -328,7 +328,7 @@
 
         _timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _timeLabel.text = outgoing ? [time stringByAppendingString:@" ✓"] : time;
-        _timeLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+        _timeLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightRegular];
         _timeLabel.textColor = outgoing ? [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0] : [UIColor colorWithWhite:0.55 alpha:1.0];
         _timeLabel.textAlignment = NSTextAlignmentRight;
         [self addSubview:_timeLabel];

@@ -12,7 +12,7 @@
 NSNotificationName const WXWallpaperConfigDidChangeNotification = @"WXWallpaperConfigDidChangeNotification";
 
 NSString *WXWallpaperVersion(void) {
-    return @"0.4.0";
+    return @"0.4.1";
 }
 
 NSString *WXWallpaperLogPath(void) {
@@ -366,33 +366,59 @@ NSString *WXGeometryDescription(CGRect rect) {
 
 UIColor *WXBubbleFillColor(BOOL outgoing, BOOL dark) {
     if (outgoing) {
-        return dark ? [UIColor colorWithRed:0.35 green:0.45 blue:0.20 alpha:1.0]
-                    : [UIColor colorWithRed:0.85 green:0.94 blue:0.55 alpha:1.0];
+        return dark ? [UIColor colorWithRed:0.30 green:0.40 blue:0.22 alpha:1.0]
+                    : [UIColor colorWithRed:0.86 green:0.95 blue:0.72 alpha:1.0];
     }
     return dark ? [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0]
                 : [UIColor whiteColor];
 }
 
 UIBezierPath *WXBubbleBezierPath(CGRect bodyRect, BOOL outgoing) {
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:bodyRect cornerRadius:18.0];
-    CGFloat tailW = 7.0;
-    CGFloat tailH = 9.0;
-    CGFloat tailY = CGRectGetMaxY(bodyRect) - 16.0;
+    CGFloat minX = CGRectGetMinX(bodyRect);
+    CGFloat minY = CGRectGetMinY(bodyRect);
+    CGFloat maxX = CGRectGetMaxX(bodyRect);
+    CGFloat maxY = CGRectGetMaxY(bodyRect);
+    CGFloat r = 13.0;
+    CGFloat tailW = 6.0;
+    CGFloat tailH = 8.0;
+
+    UIBezierPath *path = [UIBezierPath bezierPath];
+
     if (outgoing) {
-        CGFloat x0 = CGRectGetMaxX(bodyRect);
-        [path moveToPoint:CGPointMake(x0 - 3.0, tailY)];
-        [path addQuadCurveToPoint:CGPointMake(x0 + tailW, tailY + 4.0)
-                     controlPoint:CGPointMake(x0 + tailW, tailY + 1.0)];
-        [path addQuadCurveToPoint:CGPointMake(x0 - 2.0, tailY + tailH)
-                     controlPoint:CGPointMake(x0 + tailW, tailY + tailH - 1.0)];
+        // One continuous outline (body + tail), clockwise from the top-left.
+        [path moveToPoint:CGPointMake(minX + r, minY)];
+        [path addLineToPoint:CGPointMake(maxX - r, minY)];
+        [path addArcWithCenter:CGPointMake(maxX - r, minY + r) radius:r startAngle:(3 * M_PI_2) endAngle:0.0 clockwise:YES];
+        CGFloat tailTopY = maxY - tailH;
+        [path addLineToPoint:CGPointMake(maxX, tailTopY)];
+        [path addCurveToPoint:CGPointMake(maxX + tailW, tailTopY + tailH * 0.5)
+                controlPoint1:CGPointMake(maxX + tailW, tailTopY + tailH * 0.15)
+                controlPoint2:CGPointMake(maxX + tailW, tailTopY + tailH * 0.3)];
+        [path addCurveToPoint:CGPointMake(maxX - tailW, maxY)
+                controlPoint1:CGPointMake(maxX + tailW, tailTopY + tailH * 0.75)
+                controlPoint2:CGPointMake(maxX - tailW * 0.5, maxY)];
+        [path addLineToPoint:CGPointMake(minX + r, maxY)];
+        [path addArcWithCenter:CGPointMake(minX + r, maxY - r) radius:r startAngle:(M_PI_2) endAngle:M_PI clockwise:YES];
+        [path addLineToPoint:CGPointMake(minX, minY + r)];
+        [path addArcWithCenter:CGPointMake(minX + r, minY + r) radius:r startAngle:M_PI endAngle:(3 * M_PI_2) clockwise:YES];
         [path closePath];
     } else {
-        CGFloat x0 = CGRectGetMinX(bodyRect);
-        [path moveToPoint:CGPointMake(x0 + 3.0, tailY)];
-        [path addQuadCurveToPoint:CGPointMake(x0 - tailW, tailY + 4.0)
-                     controlPoint:CGPointMake(x0 - tailW, tailY + 1.0)];
-        [path addQuadCurveToPoint:CGPointMake(x0 + 2.0, tailY + tailH)
-                     controlPoint:CGPointMake(x0 - tailW, tailY + tailH - 1.0)];
+        // Mirror: tail integrated into the bottom-left corner.
+        [path moveToPoint:CGPointMake(minX + r, minY)];
+        [path addLineToPoint:CGPointMake(maxX - r, minY)];
+        [path addArcWithCenter:CGPointMake(maxX - r, minY + r) radius:r startAngle:(3 * M_PI_2) endAngle:0.0 clockwise:YES];
+        [path addLineToPoint:CGPointMake(maxX, maxY - r)];
+        [path addArcWithCenter:CGPointMake(maxX - r, maxY - r) radius:r startAngle:0.0 endAngle:(M_PI_2) clockwise:YES];
+        [path addLineToPoint:CGPointMake(minX + tailW, maxY)];
+        CGFloat tailTopY = maxY - tailH;
+        [path addCurveToPoint:CGPointMake(minX - tailW, tailTopY + tailH * 0.5)
+                controlPoint1:CGPointMake(minX - tailW, tailTopY + tailH * 0.75)
+                controlPoint2:CGPointMake(minX - tailW, tailTopY + tailH * 0.6)];
+        [path addCurveToPoint:CGPointMake(minX, tailTopY)
+                controlPoint1:CGPointMake(minX - tailW, tailTopY + tailH * 0.3)
+                controlPoint2:CGPointMake(minX, tailTopY + tailH * 0.1)];
+        [path addLineToPoint:CGPointMake(minX, minY + r)];
+        [path addArcWithCenter:CGPointMake(minX + r, minY + r) radius:r startAngle:M_PI endAngle:(3 * M_PI_2) clockwise:YES];
         [path closePath];
     }
     return path;
@@ -408,7 +434,7 @@ UIImage *WXCheckmarkImage(BOOL doubleCheck, UIColor *color, CGFloat pointSize) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(w, h) format:format];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         UIBezierPath *check = [UIBezierPath bezierPath];
-        check.lineWidth = MAX(1.2, pointSize * 0.14);
+        check.lineWidth = MAX(1.0, pointSize * 0.13);
         check.lineCapStyle = kCGLineCapRound;
         check.lineJoinStyle = kCGLineJoinRound;
         if (doubleCheck) {
