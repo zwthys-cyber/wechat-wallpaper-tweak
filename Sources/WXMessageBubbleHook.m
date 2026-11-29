@@ -6,6 +6,7 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 @protocol WXMessageCellViewShim <NSObject>
 - (id)cellView;
 - (id)getBgImageView;
+- (id)getRichTextView;
 - (id)messageWrap;
 - (BOOL)isSender;
 - (BOOL)isShowSendFailView;
@@ -37,6 +38,11 @@ static const BOOL WXUseTextTimeLayout = YES;
 - (void)setEndOfContent:(BOOL)end;
 - (void)setBUserInteractionEnabled:(BOOL)enabled;
 - (void)setIsSelectable:(BOOL)selectable;
+@end
+
+@protocol WXRichTextViewShim <NSObject>
+- (NSAttributedString *)attributedText;
+- (void)setAttributedText:(NSAttributedString *)attributedText;
 @end
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
@@ -597,6 +603,72 @@ static id WXVisibleTextContentHook(id self, SEL _cmd) {
     return original;
 }
 
+
+static void WXApplyRichTextTime(UIView *cellView, id viewModel) {
+    NSDictionary *info = objc_getAssociatedObject(viewModel, WXAppendedTimeInfoKey);
+    if (info == nil) {
+        return;
+    }
+    id rich = nil;
+    if ([cellView respondsToSelector:@selector(getRichTextView)]) {
+        rich = [(id)cellView getRichTextView];
+    }
+    if (![rich isKindOfClass:[UIView class]]) {
+        return;
+    }
+    if (![rich respondsToSelector:@selector(attributedText)] || ![rich respondsToSelector:@selector(setAttributedText:)]) {
+        return;
+    }
+    @try {
+        NSAttributedString *attributed = [(id<WXRichTextViewShim>)rich attributedText];
+        if (![attributed isKindOfClass:[NSAttributedString class]] || attributed.length == 0) {
+            return;
+        }
+        NSString *suffix = info[@"text"];
+        if (suffix.length == 0) {
+            return;
+        }
+        NSRange timeRange = [attributed.string rangeOfString:suffix options:NSBackwardsSearch];
+        if (timeRange.location == NSNotFound) {
+            return;
+        }
+        UIFont *font = info[@"font"];
+        UIColor *color = info[@"color"];
+        if (![font isKindOfClass:[UIFont class]] || ![color isKindOfClass:[UIColor class]]) {
+            return;
+        }
+        NSMutableAttributedString *mutable = [attributed mutableCopy];
+        unichar first = [mutable.string characterAtIndex:timeRange.location];
+        if (first == ' ') {
+            [mutable replaceCharactersInRange:NSMakeRange(timeRange.location, 1) withString:@"\t"];
+        }
+        [mutable addAttributes:@{ NSFontAttributeName: font, NSForegroundColorAttributeName: color } range:timeRange];
+
+        CGFloat width = CGRectGetWidth(((UIView *)rich).bounds);
+        if (width > 10.0) {
+            NSRange paragraphRange = [mutable.string paragraphRangeForRange:timeRange];
+            NSParagraphStyle *existing = [mutable attribute:NSParagraphStyleAttributeName atIndex:paragraphRange.location effectiveRange:NULL];
+            NSMutableParagraphStyle *style = existing != nil ? [existing mutableCopy] : [[NSMutableParagraphStyle alloc] init];
+            style.tabStops = @[[[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:width options:@{}]];
+            style.defaultTabInterval = width;
+            [mutable addAttribute:NSParagraphStyleAttributeName value:style range:paragraphRange];
+        }
+        [(id<WXRichTextViewShim>)rich setAttributedText:mutable];
+        [(UIView *)rich setNeedsDisplay];
+        [(UIView *)rich setNeedsLayout];
+
+        static NSInteger logCount = 0;
+        if (logCount < 6) {
+            logCount++;
+            WXLog(@"富文本时间: rich=%@ bounds=%@ len=%lu timeRange=%@ font=%.1f",
+                  NSStringFromClass([rich class]), WXGeometryDescription(((UIView *)rich).bounds),
+                  (unsigned long)attributed.length, NSStringFromRange(timeRange), font.pointSize);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WXApplyRichTextTime");
+    }
+}
+
 static void WXRemoveTimeLabel(UIView *cellView) {
     UIView *label = [cellView viewWithTag:WXTimeLabelTag];
     [label removeFromSuperview];
@@ -848,6 +920,8 @@ static void WXUpdateTimeLabelForCell(id cell) {
         WXNoteIncomingTimestamp(tableView, timestamp);
         WXNoteIncomingForKey(WXConversationKeyForMessage(message, sender), timestamp);
     }
+    WXApplyRichTextTime(cellView, viewModel);
+
     if (WXUseTextTimeLayout) {
         return;
     }
@@ -991,7 +1065,6 @@ void WXInstallMessageBubbleHooks(void) {
         WXSwizzleInstanceMethod(textViewModelClass, @selector(contentText), (IMP)WXContentTextHook, (IMP *)&WXOriginalContentText);
         WXSwizzleInstanceMethod(textViewModelClass, @selector(originContentText), (IMP)WXOriginContentTextHook, (IMP *)&WXOriginalOriginContentText);
         WXSwizzleInstanceMethod(textViewModelClass, @selector(visibleTextContent), (IMP)WXVisibleTextContentHook, (IMP *)&WXOriginalVisibleTextContent);
-        WXSwizzleInstanceMethod(textViewModelClass, @selector(contentTextStyles), (IMP)WXContentTextStylesHook, (IMP *)&WXOriginalContentTextStyles);
     } else {
         WXLog(@"TextMessageViewModel not found");
     }
