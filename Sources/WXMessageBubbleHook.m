@@ -463,6 +463,7 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     // avoids the chat-tail asymmetry of the bg image itself.
     UIView *bubbleBody = bubbleView.superview ?: bubbleView;
     CGRect bubbleRect = [bubbleBody convertRect:bubbleBody.bounds toView:cellView];
+    CGRect bubbleImgRect = [bubbleView convertRect:bubbleView.bounds toView:cellView];
 
     UIView *rich = nil;
     if ([cellView respondsToSelector:@selector(getRichTextView)]) {
@@ -492,33 +493,56 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     CGFloat tsWidth = ceil(measured.width);
     CGFloat tsHeight = ceil(measured.height);
 
-    // Insets derived from the measured text area, never hard-coded offsets.
-    CGFloat rightInset = CGRectGetMaxX(bubbleRect) - CGRectGetMaxX(richRect);
-    CGFloat bottomInset = CGRectGetMaxY(bubbleRect) - CGRectGetMaxY(richRect);
-    if (rightInset < 4.0) {
-        rightInset = 10.0;
+    // Layout insets (not positional hard-coding).
+    CGFloat tsRightPad = 8.0;
+    CGFloat tsGap = 5.0;
+    CGFloat leftPad = CGRectGetMinX(richRect) - CGRectGetMinX(bubbleRect);
+    if (leftPad < 2.0 || leftPad > 40.0) {
+        leftPad = 12.0;
     }
-    if (bottomInset < 4.0) {
-        bottomInset = 8.0;
-    }
-
-    CGFloat gap = 4.0;
-    CGFloat trailingSpace = (CGRectGetMaxX(bubbleRect) - rightInset) - CGRectGetMaxX(lastLineRect);
-
-    // Default: bottom-right of the bubble, just under the text baseline.
-    CGFloat x = CGRectGetMaxX(bubbleRect) - rightInset - tsWidth;
-    CGFloat y = CGRectGetMaxY(bubbleRect) - bottomInset - tsHeight;
-
-    // If the last text line leaves enough room, keep the timestamp inline.
-    BOOL sameLine = trailingSpace >= tsWidth + gap;
-    if (sameLine) {
-        x = CGRectGetMaxX(lastLineRect) + gap;
-        y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 1.0;
+    CGFloat textWidth = CGRectGetWidth(lastLineRect);
+    if (textWidth < 1.0) {
+        textWidth = CGRectGetWidth(richRect);
     }
 
-    // Stay inside the bubble.
-    CGFloat minX = CGRectGetMinX(bubbleRect) + 3.0;
-    CGFloat maxX = CGRectGetMaxX(bubbleRect) - 3.0 - tsWidth;
+    // Widen the bubble so the timestamp fits on the last line without
+    // overlapping the message text (Telegram-style reserved gutter).
+    CGFloat neededWidth = leftPad + textWidth + tsGap + tsWidth + tsRightPad;
+    CGFloat delta = neededWidth - CGRectGetWidth(bubbleRect);
+    if (delta < 0.0) {
+        delta = 0.0;
+    }
+    CGFloat maxBubbleWidth = CGRectGetWidth(cellView.bounds) - 16.0;
+    if (CGRectGetWidth(bubbleRect) + delta > maxBubbleWidth) {
+        delta = MAX(0.0, maxBubbleWidth - CGRectGetWidth(bubbleRect));
+    }
+    if (delta > 0.0) {
+        CGRect newBubble = bubbleRect;
+        CGRect newImg = bubbleImgRect;
+        if (sender) {
+            newBubble.origin.x -= delta;
+            newBubble.size.width += delta;
+            newImg.origin.x -= delta;
+            newImg.size.width += delta;
+        } else {
+            newBubble.size.width += delta;
+            newImg.size.width += delta;
+        }
+        @try {
+            bubbleBody.frame = [cellView convertRect:newBubble toView:bubbleBody.superview];
+            bubbleView.frame = [cellView convertRect:newImg toView:bubbleView.superview];
+        } @catch (__unused NSException *exception) {
+        }
+        bubbleRect = newBubble;
+    }
+
+    // Right-aligned on the last line, slightly below the text baseline.
+    CGFloat x = CGRectGetMaxX(bubbleRect) - tsRightPad - tsWidth;
+    CGFloat y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 2.0;
+
+    // Keep it inside the bubble.
+    CGFloat minX = CGRectGetMinX(bubbleRect) + 2.0;
+    CGFloat maxX = CGRectGetMaxX(bubbleRect) - 2.0 - tsWidth;
     CGFloat minY = CGRectGetMinY(bubbleRect) + 1.0;
     CGFloat maxY = CGRectGetMaxY(bubbleRect) - 1.0 - tsHeight;
     if (maxX < minX) {
@@ -551,9 +575,9 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
 
     if (WXMessageBubbleDebugLogCount < 8) {
         WXMessageBubbleDebugLogCount++;
-        WXLog(@"时间戳: sender=%d text=%@ font=%.1f sameLine=%d bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
+        WXLog(@"时间戳: sender=%d text=%@ font=%.1f delta=%.0f bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
               sender,
-              style.text, style.font.pointSize, sameLine,
+              style.text, style.font.pointSize, delta,
               WXGeometryDescription(bubbleRect),
               WXGeometryDescription(richRect),
               WXGeometryDescription(lastLineRect),
