@@ -613,7 +613,7 @@ static void WXLogCellTree(UIView *view, NSInteger depth, NSMutableString *output
     NSString *indent = [@"" stringByPaddingToLength:(NSUInteger)(depth * 2) withString:@" " startingAtIndex:0];
     id attributed = nil;
     if ([view respondsToSelector:@selector(attributedText)]) {
-        attributed = [view attributedText];
+        attributed = [(id)view attributedText];
     }
     [output appendFormat:@"%@%@ %@ attr=%@\n", indent, NSStringFromClass([view class]),
         WXGeometryDescription(view.frame),
@@ -628,7 +628,7 @@ static id WXFindAttributedTextView(UIView *root, NSString *needle, id *fallback)
         return nil;
     }
     if ([root respondsToSelector:@selector(attributedText)] && [root respondsToSelector:@selector(setAttributedText:)]) {
-        id attributed = [root attributedText];
+        id attributed = [(id)root attributedText];
         if ([attributed isKindOfClass:[NSAttributedString class]]) {
             if (needle.length > 0 && [((NSAttributedString *)attributed).string containsString:needle]) {
                 return root;
