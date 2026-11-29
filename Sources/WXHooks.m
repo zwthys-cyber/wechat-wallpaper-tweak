@@ -230,15 +230,16 @@ static void WXApplyChatBackground(UIViewController *controller) {
         return;
     }
     [WXTrackedChatControllers() addObject:controller];
-    WXApplyTelegramChatStyle(controller);
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     WXWallpaperBackgroundView *backgroundView = (WXWallpaperBackgroundView *)[controller.view viewWithTag:WXWallpaperBackgroundTag];
 
-    if (!config.enabled || config.image == nil) {
+    BOOL hasWallpaper = config.enabled && config.image != nil;
+    if (!hasWallpaper && !WXTelegramChatStyleEnabled()) {
         if (backgroundView != nil) {
             [backgroundView removeFromSuperview];
         }
         WXRestoreNativeState(controller);
+        WXApplyTelegramChatStyle(controller);
         return;
     }
 
@@ -257,6 +258,12 @@ static void WXApplyChatBackground(UIViewController *controller) {
     } else if (state.table == nil && table != nil) {
         WXPrepareNativeViews(controller, table, state);
         WXHideNativeBackgroundViews(controller, table, state);
+    }
+
+    WXApplyTelegramChatStyle(controller);
+    if (!hasWallpaper) {
+        [backgroundView removeFromSuperview];
+        return;
     }
 
     if (backgroundView == nil) {
@@ -566,7 +573,7 @@ static void WXInstallHooks(void) {
     dispatch_once(&styleObserver, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:WXMessageBubbleSettingsDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
             for (UIViewController *controller in WXTrackedChatControllers().allObjects) {
-                WXApplyTelegramChatStyle(controller);
+                WXApplyChatBackground(controller);
                 UITableView *table = (UITableView *)(WXFindTableViaKVC(controller) ?: WXFindTableInView(controller.view));
                 if ([table isKindOfClass:[UITableView class]]) {
                     [table reloadData];

@@ -6,6 +6,7 @@ static const void *WXTelegramViewStateKey = &WXTelegramViewStateKey;
 static const void *WXTelegramNavigationStateKey = &WXTelegramNavigationStateKey;
 static const void *WXTelegramAppearanceKey = &WXTelegramAppearanceKey;
 static const void *WXTelegramTableKey = &WXTelegramTableKey;
+static NSUInteger WXTelegramHeightDepth = 0;
 static NSString * const WXTelegramStyleKey = @"WXChatWallpaper.telegramChatStyle";
 
 BOOL WXTelegramChatStyleEnabled(void) {
@@ -54,6 +55,7 @@ static void WXRestoreViewTree(UIView *view) {
 // Height hooks are installed on the actual chat delegate class and gated by
 // the specific table. Other tables using that delegate keep their own height.
 static void WXPrepareMessageTable(UITableView *table) {
+    BOOL first = ![objc_getAssociatedObject(table, WXTelegramTableKey) boolValue];
     objc_setAssociatedObject(table, WXTelegramTableKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     id delegate = table.delegate;
     Class cls = [delegate class];
@@ -61,6 +63,12 @@ static void WXPrepareMessageTable(UITableView *table) {
     Method method = class_getInstanceMethod(cls, selector);
     if (method == NULL) {
         return; // Automatic dimension / collection layouts require device evidence.
+    }
+    if (first) {
+        __weak UITableView *weakTable = table;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakTable reloadData];
+        });
     }
     static NSMutableSet<NSString *> *hookedClasses;
     if (hookedClasses == nil) {
@@ -72,14 +80,22 @@ static void WXPrepareMessageTable(UITableView *table) {
     }
     // An inherited hook must not reserve the footer a second time.
     for (Class parent = class_getSuperclass(cls); parent != Nil; parent = class_getSuperclass(parent)) {
-        if ([hookedClasses containsObject:NSStringFromClass(parent)]) {
+        if ([hookedClasses containsObject:NSStringFromClass(parent)] &&
+            method_getImplementation(method) == class_getMethodImplementation(parent, selector)) {
             return;
         }
     }
     CGFloat (*original)(id, SEL, UITableView *, NSIndexPath *) = (void *)method_getImplementation(method);
     IMP replacement = imp_implementationWithBlock(^CGFloat(id object, UITableView *messageTable, NSIndexPath *indexPath) {
-        CGFloat height = original(object, selector, messageTable, indexPath);
-        if (WXTelegramChatStyleEnabled() && WXMessageBubbleInfoEnabled() &&
+        BOOL outermost = WXTelegramHeightDepth == 0;
+        WXTelegramHeightDepth++;
+        CGFloat height;
+        @try {
+            height = original(object, selector, messageTable, indexPath);
+        } @finally {
+            WXTelegramHeightDepth--;
+        }
+        if (outermost && WXTelegramChatStyleEnabled() && WXMessageBubbleInfoEnabled() &&
             [objc_getAssociatedObject(messageTable, WXTelegramTableKey) boolValue] && height >= 40.0) {
             return height + 20.0;
         }
@@ -96,8 +112,9 @@ static void WXStyleInputTree(UIView *view, BOOL insideInput, BOOL dark) {
     BOOL input = insideInput || isInput;
     UIColor *blue = WXColorFromHex(@"#007AFF");
     if ([view isKindOfClass:[UITableView class]]) {
-        WXPrepareMessageTable((UITableView *)view);
-        WXSetProperty(view, @"backgroundColor", [UIColor clearColor]);
+        if (!input && CGRectGetHeight(view.bounds) > 200.0) {
+            WXPrepareMessageTable((UITableView *)view);
+        }
         return; // Cell styling has its own reuse-aware hook.
     }
     if (isInput) {
@@ -180,7 +197,8 @@ void WXApplyTelegramCellStyle(UIView *cellView, BOOL sender) {
         }
     }
     NSString *name = NSStringFromClass(cellView.class).lowercaseString;
-    if ([name containsString:@"timemessage"] || [name containsString:@"datemessage"]) {
+    if ([name containsString:@"timemessage"] || [name containsString:@"datemessage"] ||
+        [name containsString:@"messagetime"] || [name containsString:@"chattime"]) {
         BOOL dark = cellView.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
         for (UIView *view in cellView.subviews) {
             if ([view isKindOfClass:[UILabel class]]) {
