@@ -28,13 +28,13 @@ WXMessageLayoutResult *WXLayoutMessage(WXMessageLayoutInput *i) {
     if (r.inlineMetadata) {
         if (i.outgoing) { bubble.origin.x -= extra; r.contentShiftX = -extra; }
         bubble.size.width += extra;
-        CGFloat y = CGRectGetMaxY(i.lastLine) - m.height;
+        CGFloat y = MAX(CGRectGetMinY(i.lastLine), CGRectGetMaxY(bubble)-bottom-m.height);
         metadata = CGRectMake(CGRectGetMaxX(bubble)-right-m.width, y, m.width, m.height);
         bubble.size.height = MAX(bubble.size.height, CGRectGetMaxY(metadata)+bottom-bubble.origin.y);
     } else {
         // Never clamp a footer back onto the last text line. Its full size
         // participates in the bubble envelope, including quotes and segments.
-        CGFloat y = CGRectGetMaxY(i.content) + 2;
+        CGFloat y = MAX(CGRectGetMaxY(i.content) + 2, CGRectGetMaxY(bubble)-bottom-m.height);
         metadata = CGRectMake(CGRectGetMaxX(bubble)-right-m.width, y, m.width, m.height);
         CGFloat minWidth = m.width + right + 11;
         if (bubble.size.width < minWidth) {
@@ -61,10 +61,9 @@ UIBezierPath *WXMessageOutline(CGRect rect, BOOL outgoing, BOOL previous, BOOL n
     [p addLineToPoint:CGPointMake(x+w-tr,y)];
     [p addCurveToPoint:CGPointMake(x+w,y+tr) controlPoint1:CGPointMake(x+w-tr+k*tr,y) controlPoint2:CGPointMake(x+w,y+tr-k*tr)];
     if (!next) {
-        [p addLineToPoint:CGPointMake(x+w,y+h-14)];
+        [p addLineToPoint:CGPointMake(x+w,MAX(y+tr,y+h-14))];
         [p addCurveToPoint:CGPointMake(x+w+6,y+h-1) controlPoint1:CGPointMake(x+w,y+h-7) controlPoint2:CGPointMake(x+w+2,y+h-3)];
-        [p addCurveToPoint:CGPointMake(x+w-8,y+h-3) controlPoint1:CGPointMake(x+w+2,y+h+1) controlPoint2:CGPointMake(x+w-4,y+h)];
-        [p addCurveToPoint:CGPointMake(x+w-17,y+h) controlPoint1:CGPointMake(x+w-10,y+h-1) controlPoint2:CGPointMake(x+w-13,y+h)];
+        [p addCurveToPoint:CGPointMake(x+w-radius,y+h) controlPoint1:CGPointMake(x+w+1,y+h+1) controlPoint2:CGPointMake(x+w-radius*0.55,y+h)];
     } else {
         [p addLineToPoint:CGPointMake(x+w,y+h-br)];
         [p addCurveToPoint:CGPointMake(x+w-br,y+h) controlPoint1:CGPointMake(x+w,y+h-br+k*br) controlPoint2:CGPointMake(x+w-br+k*br,y+h)];

@@ -27,10 +27,15 @@ codesign --force --sign - "$APP"
 DEVICE="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin); print(next(v["udid"] for vs in d["devices"].values() for v in vs if v["name"].startswith("iPhone")))')"
 xcrun simctl boot "$DEVICE" || true
 xcrun simctl bootstatus "$DEVICE" -b
+xcrun simctl uninstall "$DEVICE" org.wxwallpaper.scenechecks || true
 xcrun simctl install "$DEVICE" "$APP"
-xcrun simctl launch --console-pty "$DEVICE" org.wxwallpaper.scenechecks
 DATA="$(xcrun simctl get_app_container "$DEVICE" org.wxwallpaper.scenechecks data)"
+collect_regressions() {
+  mkdir -p "$ROOT/build/scene-regressions"
+  for artifact in "$DATA/Documents/"message-regression*; do
+    if [ -f "$artifact" ]; then cp "$artifact" "$ROOT/build/scene-regressions/"; fi
+  done
+}
+trap collect_regressions EXIT
+xcrun simctl launch --console-pty "$DEVICE" org.wxwallpaper.scenechecks
 cat "$DATA/Documents/scene-checks-passed.txt"
-
-mkdir -p "$ROOT/build/scene-regressions"
-cp "$DATA/Documents/"message-regression* "$ROOT/build/scene-regressions/"

@@ -25,6 +25,8 @@
 @end
 @interface ImageMessageCellView : UIView @end
 @implementation ImageMessageCellView @end
+@interface VideoMessageCellView : ImageMessageCellView @end
+@implementation VideoMessageCellView @end
 @interface VoiceMessageCellView : UIView
 @property (nonatomic,strong) UIView *bubble;
 - (UIView *)getBgImageView;
@@ -50,7 +52,10 @@
 static NSUInteger WXCheckCount=0;
 static void Require(BOOL pass,NSString *description) {
     WXCheckCount++;
-    if (!pass) { fprintf(stderr,"FAIL: %s\n",description.UTF8String); exit(1); }
+    if (!pass) {
+        [description writeToFile:[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/message-regression-failure.txt"] atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        fprintf(stderr,"FAIL: %s\n",description.UTF8String); exit(1);
+    }
 }
 static id FixtureModel(unsigned long long identity,BOOL outgoing) {
     id model=[NSClassFromString(@"SceneModel") new], message=[NSClassFromString(@"SceneMessage") new];
@@ -80,6 +85,16 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
     rich.frame=CGRectMake(12,10,contentWidth,richHeight); [body addSubview:rich];
     cell.viewModel=model; WXCaptureMessageModel(cell,model); return cell;
 }
+@interface WXFixtureTableSource : NSObject <UITableViewDataSource>
+@end
+@implementation WXFixtureTableSource
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 20; }
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
+    CGFloat height=0;
+    return TextCell(0,table.bounds.size.width,index.row%2?@"后续富文本片段 🙂":@"原生分段 URL https://v.douyin.com/test/",FixtureModel(900+index.row/2,YES),&height);
+}
+@end
+static void DrainLayout(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.15]]; }
 static NSArray<UIView *> *Find(UIView *view,NSString *identifier) {
     NSMutableArray *found=[NSMutableArray array];
     if ([view.accessibilityIdentifier isEqual:identifier]) { [found addObject:view]; }
@@ -118,6 +133,9 @@ void RunMessageLayoutChecks(void) {
         }
     }
     UIView *host=[[UIView alloc] initWithFrame:CGRectMake(0,0,430,900)]; host.backgroundColor=WXColorFromHex(@"#718A8B");
+    UIWindow *window=[[UIWindow alloc] initWithFrame:host.bounds];
+    UIViewController *controller=[UIViewController new]; controller.view=host;
+    window.rootViewController=controller; window.overrideUserInterfaceStyle=UIUserInterfaceStyleLight; [window makeKeyAndVisible]; [window layoutIfNeeded];
     NSMutableArray<ChatTableViewCell *> *cells=[NSMutableArray array]; CGFloat y=0,h=0;
     id outgoing=FixtureModel(1,YES);
     ChatTableViewCell *first=TextCell(y,430,@"【直播分享】点击打开 👉 https://v.douyin.com/test/ 或长按复制这条消息，打开抖音",outgoing,&h); y+=h; [cells addObject:first];
@@ -151,7 +169,7 @@ void RunMessageLayoutChecks(void) {
     }
     SaveSnapshot(host,@"message-regression-light.png");
     CGColorRef light=CGColorRetain(((CAShapeLayer *)Find(host,@"wx.message.background").firstObject.layer.sublayers.firstObject).fillColor);
-    for (ChatTableViewCell *cell in cells) { cell.cellView.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; }
+    window.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; [window layoutIfNeeded];
     WXRenderMessageCells(cells,host);
     CGColorRef dark=((CAShapeLayer *)Find(host,@"wx.message.background").firstObject.layer.sublayers.firstObject).fillColor;
     Require(!CGColorEqualToColor(light,dark),@"outgoing bubble theme changes on appearance refresh"); CGColorRelease(light);
@@ -175,12 +193,68 @@ void RunMessageLayoutChecks(void) {
     UIImageView *photo=[[UIImageView alloc] initWithFrame:CGRectMake(64,5,220,160)]; photo.backgroundColor=UIColor.orangeColor; [mediaRoot addSubview:photo];
     [mediaHost addSubview:mediaCell]; WXCaptureMessageModel(mediaCell,FixtureModel(80,NO)); WXRenderMessageCells(@[mediaCell],mediaHost);
     Require(Find(mediaHost,@"wx.message.background").count==0 && Find(mediaHost,@"wx.message.metadata").count==1 && photo.alpha==1,@"photo stays native with one overlay metadata container");
+    // A quoted reply keeps its native tap target and two rich text regions.
+    UIView *quoteHost=[[UIView alloc] initWithFrame:CGRectMake(0,0,430,120)];
+    ChatTableViewCell *quoteCell=TextCell(0,430,@"引用回复",FixtureModel(81,YES),&h);
+    quoteCell.frame=CGRectMake(0,0,430,110); quoteCell.contentView.frame=quoteCell.bounds; quoteCell.cellView.frame=quoteCell.bounds;
+    MMInputMsgReferView *quote=[[MMInputMsgReferView alloc] initWithFrame:CGRectMake(221,55,145,32)];
+    RichTextView *quoted=[[RichTextView alloc] initWithFrame:CGRectMake(12,8,121,16)]; quoted.font=[UIFont systemFontOfSize:12]; quoted.text=@"引用原文"; [quote addSubview:quoted];
+    [quoteCell.cellView addSubview:quote]; [quoteHost addSubview:quoteCell]; WXRenderMessageCells(@[quoteCell],quoteHost);
+    Require(Find(quoteHost,@"wx.message.background").count==1 && Find(quoteHost,@"wx.message.metadata").count==1,@"quoted reply uses one entity outline and one footer");
+    UIView *quoteFooter=Find(quoteHost,@"wx.message.metadata").firstObject;
+    Require(CGRectGetMinY(quoteFooter.frame)>CGRectGetMaxY([quoted convertRect:quoted.bounds toView:quoteHost]),@"quote footer is below its actual rich text");
+    Require(quote.superview==quoteCell.cellView && [quoted.text isEqual:@"引用原文"],@"native quote hierarchy and content are retained");
+    // Multiple native rich blocks inside a single very long message.
+    UIView *longHost=[[UIView alloc] initWithFrame:CGRectMake(0,0,430,1200)];
+    ChatTableViewCell *longCell=TextCell(0,430,@"https://v.douyin.com/test/",FixtureModel(82,NO),&h);
+    longCell.frame=longHost.bounds; longCell.contentView.frame=longCell.bounds; longCell.cellView.frame=longCell.bounds;
+    UIView *longBody=((TextMessageCellView *)longCell.cellView).bubble.superview;
+    CGRect longFrame=longBody.frame; longFrame.size.height=1120; longBody.frame=longFrame;
+    RichTextView *block=[[RichTextView alloc] initWithFrame:CGRectMake(12,60,275,1000)]; block.text=[@"超长内容 Emoji 🙂 URL https://v.douyin.com/test/\n" stringByPaddingToLength:1800 withString:@"混合富文本🙂\n" startingAtIndex:0]; block.font=[UIFont systemFontOfSize:14]; block.numberOfLines=0;
+    [longBody addSubview:block]; [longHost addSubview:longCell]; WXRenderMessageCells(@[longCell],longHost);
+    Require(Find(longHost,@"wx.message.background").count==1 && Find(longHost,@"wx.message.metadata").count==1,@"thousand-point message with multiple rich blocks has one complete outline");
+    Require(CGRectGetMinY(Find(longHost,@"wx.message.metadata").firstObject.frame)>1000,@"footer follows final block instead of first rich view");
+    UIView *voiceHost=[[UIView alloc] initWithFrame:CGRectMake(0,0,430,80)];
+    ChatTableViewCell *voiceCell=[[ChatTableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil]; voiceCell.frame=voiceHost.bounds; voiceCell.contentView.frame=voiceCell.bounds;
+    VoiceMessageCellView *voiceRoot=[[VoiceMessageCellView alloc] initWithFrame:voiceCell.bounds]; voiceCell.cellView=voiceRoot; [voiceCell.contentView addSubview:voiceRoot];
+    UIView *voiceBody=[[UIView alloc] initWithFrame:CGRectMake(64,5,200,48)]; [voiceRoot addSubview:voiceBody]; voiceRoot.bubble=[[UIImageView alloc] initWithFrame:voiceBody.bounds]; [voiceBody addSubview:voiceRoot.bubble];
+    RichTextView *duration=[[RichTextView alloc] initWithFrame:CGRectMake(12,8,60,20)]; duration.font=[UIFont systemFontOfSize:14]; duration.text=@"0:23"; [voiceBody addSubview:duration];
+    UIButton *play=[[UIButton alloc] initWithFrame:CGRectMake(80,8,24,24)]; [play addTarget:probe action:@selector(tap) forControlEvents:UIControlEventTouchUpInside]; [voiceBody addSubview:play]; [voiceHost addSubview:voiceCell];
+    WXCaptureMessageModel(voiceCell,FixtureModel(83,NO)); WXRenderMessageCells(@[voiceCell],voiceHost);
+    Require(Find(voiceHost,@"wx.message.background").count==1 && Find(voiceHost,@"wx.message.metadata").count==1,@"voice adapter retains native content with one footer");
+    [play sendActionsForControlEvents:UIControlEventTouchUpInside]; Require(probe.count==2,@"native voice playback action remains attached");
+    WXRestoreMessagePresentation(mediaCell);
+    VideoMessageCellView *videoRoot=[[VideoMessageCellView alloc] initWithFrame:mediaCell.bounds]; mediaCell.cellView=videoRoot; [mediaRoot removeFromSuperview]; [mediaCell.contentView addSubview:videoRoot]; [videoRoot addSubview:photo];
+    WXRenderMessageCells(@[mediaCell],mediaHost);
+    Require(Find(mediaHost,@"wx.message.metadata").count==1 && photo.superview==videoRoot,@"video adapter retains media view and singular metadata");
+    [outgoing setValue:@YES forKey:@"isSendSuccess"]; WXRenderMessageCells(cells,host);
+    // Legacy modes cannot enable artificial double checks after migration.
+    WXSetMessageBubbleStatusMode(WXMessageBubbleStatusModeDoubleCheck);
+    Require(WXMessageBubbleStatusModeValue()==WXMessageBubbleStatusModeReal,@"legacy fake read preference resolves to native state only");
     // Complete hook chain: original setter/layout plus restoration and reuse.
     WXInstallMessageBubbleHooks(); WXInstallMessageBubbleHooks();
     [first setViewModel:FixtureModel(90,NO)]; [first setNeedsLayout]; [first layoutIfNeeded];
     Require(WXMessageModelForCell(first)==first.viewModel,@"installed lifecycle captures real model exactly once");
     [first setViewModel:nil]; [first setNeedsLayout]; [first layoutIfNeeded];
     Require(WXMessageModelForCell(first)==nil,@"nil reuse clears captured entity");
+    // Exercise the actual table coordinator, not only its synchronous entry.
+    UITableView *table=[[UITableView alloc] initWithFrame:CGRectMake(0,0,430,320) style:UITableViewStylePlain];
+    table.rowHeight=100; table.estimatedRowHeight=0;
+    WXFixtureTableSource *source=[WXFixtureTableSource new]; table.dataSource=source;
+    UIViewController *tableController=[UIViewController new]; tableController.view=table;
+    UIWindow *tableWindow=[[UIWindow alloc] initWithFrame:table.frame]; tableWindow.rootViewController=tableController;
+    [tableWindow makeKeyAndVisible]; [table reloadData]; [table layoutIfNeeded]; DrainLayout();
+    Require(table.visibleCells.count>0,@"real UITableView fixture has visible native cells");
+    NSMutableSet *visibleIDs=[NSMutableSet set];
+    for (UITableViewCell *cell in table.visibleCells) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; }
+    Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"coalesced table hook renders one footer per visible message ID");
+    [table setContentOffset:CGPointMake(0,600) animated:NO]; [table layoutIfNeeded]; DrainLayout();
+    [visibleIDs removeAllObjects];
+    for (UITableViewCell *cell in table.visibleCells) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; }
+    Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"scroll replaces old entity metadata without duplicates");
+    tableWindow.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; [tableWindow layoutIfNeeded]; DrainLayout();
+    Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"system appearance refresh preserves singular metadata after scrolling");
+    tableWindow.hidden=YES; window.hidden=YES;
     // Single continuous closed path, varying size, neighbor state and side.
     for (NSNumber *out in @[@NO,@YES]) { for (NSNumber *next in @[@NO,@YES]) {
         UIBezierPath *path=WXMessageOutline(CGRectMake(7,1,200,80),out.boolValue,YES,next.boolValue);

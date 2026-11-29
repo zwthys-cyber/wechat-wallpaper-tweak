@@ -159,12 +159,24 @@ static void WXCollectContent(UIView *view,NSMutableArray *rich,NSMutableArray *b
         WXCollectContent(child,rich,backgrounds,depth+1);
     }
 }
+static void WXCollectAncillaryLabels(UIView *view,NSMutableArray *labels) {
+    if (!WXVisible(view) || WXClass(view,@"RichTextView")) { return; }
+    if ([view isKindOfClass:UILabel.class] && ![labels containsObject:view]) { [labels addObject:view]; }
+    for (UIView *child in view.subviews) { WXCollectAncillaryLabels(child,labels); }
+}
 static UIView *WXLargestMedia(UIView *view,UIView *best) {
     if (!WXVisible(view) || WXClass(view,@"MMHeadImageView")) { return best; }
     if ([view isKindOfClass:UIImageView.class] && view.bounds.size.width>=60 && view.bounds.size.height>=50 &&
         view.bounds.size.width*view.bounds.size.height>best.bounds.size.width*best.bounds.size.height) { best=view; }
     for (UIView *child in view.subviews) { best=WXLargestMedia(child,best); }
     return best;
+}
+static CGRect WXInteractionBounds(UIView *view,NSArray *backgrounds,UIView *host) {
+    if (!WXVisible(view) || [backgrounds containsObject:view] || WXClass(view,@"RichTextView")) { return CGRectNull; }
+    CGRect result=CGRectNull;
+    if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UIImageView.class]) { result=[view convertRect:view.bounds toView:host]; }
+    for (UIView *child in view.subviews) { result=CGRectUnion(result,WXInteractionBounds(child,backgrounds,host)); }
+    return result;
 }
 static NSTimeInterval WXTime(id message) {
     NSNumber *value=WXGet(message,@"m_uiCreateTime") ?: WXGet(message,@"m_uiSendTime");
@@ -221,7 +233,9 @@ static void WXThemeRich(id cell,UIView *rich,WXMessageTheme *theme) {
     [label setNeedsDisplay];
 }
 static NSString *WXClock(NSTimeInterval time) {
-    NSDateFormatter *f=[NSDateFormatter new]; f.dateFormat=@"HH:mm"; f.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; f.timeZone=NSTimeZone.localTimeZone;
+    static NSDateFormatter *f; static dispatch_once_t once;
+    dispatch_once(&once,^{ f=[NSDateFormatter new]; f.dateFormat=@"HH:mm"; f.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"]; });
+    f.timeZone=NSTimeZone.localTimeZone;
     return [f stringFromDate:[NSDate dateWithTimeIntervalSince1970:time]];
 }
 static NSInteger WXStatus(WXMessageEntity *entity) {
@@ -249,7 +263,10 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
         CGRect canvas=CGRectMake(0,0,host.bounds.size.width,MAX(size.height,host.bounds.size.height));
         state.background.frame=canvas; state.metadata.frame=canvas;
         state.background.hidden=NO; state.metadata.hidden=NO;
-        [host sendSubviewToBack:state.background]; [host bringSubviewToFront:state.metadata];
+        UIView *nativeBackground=[host isKindOfClass:UITableView.class]?((UITableView *)host).backgroundView:nil;
+        if (nativeBackground.superview==host) { [host insertSubview:state.background aboveSubview:nativeBackground]; }
+        else { [host sendSubviewToBack:state.background]; }
+        [host bringSubviewToFront:state.metadata];
         if (!WXMessageBubbleRoundedBubblesEnabled() && !WXMessageBubbleInfoEnabled()) { return; }
         NSArray *sorted=[cells sortedArrayUsingComparator:^NSComparisonResult(UITableViewCell *a,UITableViewCell *b) {
             CGFloat ay=CGRectGetMinY([a convertRect:a.bounds toView:host]), by=CGRectGetMinY([b convertRect:b.bounds toView:host]);
@@ -272,7 +289,7 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
             if (media) { body=WXLargestMedia(root,nil); }
             if (!body || body==root || !WXVisible(body)) { ordinal++; continue; }
             NSMutableArray<UIView *> *rich=[NSMutableArray array], *backgrounds=[NSMutableArray array];
-            if (text || voice) { WXCollectContent(root,rich,backgrounds,0); }
+            if (text || voice) { WXCollectContent(root,rich,backgrounds,0); WXCollectAncillaryLabels(body,rich); }
             if (bg && !media && ![backgrounds containsObject:bg]) { [backgrounds addObject:bg]; }
             CGRect envelope=[body convertRect:body.bounds toView:host];
             CGRect content=CGRectNull, last=CGRectZero; BOOL known=NO;
@@ -282,6 +299,7 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                 BOOL measured=NO; CGRect line=WXNativeLastLine(view,host,&measured);
                 if (CGRectIsEmpty(last) || CGRectGetMaxY(box)>CGRectGetMaxY(last)+0.5 || (fabs(CGRectGetMaxY(box)-CGRectGetMaxY(last))<0.5 && CGRectGetMaxX(line)>CGRectGetMaxX(last))) { last=line; known=measured; }
             }
+            if (voice) { content=CGRectUnion(content,WXInteractionBounds(body,backgrounds,host)); known=NO; }
             // Quote containers are part of the same entity envelope, even
             // though WeChat installs them as siblings of the text body.
             for (UIView *view in root.subviews) { if (WXClass(view,@"MMInputMsgReferView") && WXVisible(view)) { known=NO; envelope=CGRectUnion(envelope,[view convertRect:view.bounds toView:host]); } }
@@ -380,12 +398,18 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
 static void WXScheduleHost(WXMessageHost *state) {
     if (state.scheduled || !state.host) { return; } state.scheduled=YES;
     dispatch_async(dispatch_get_main_queue(),^{
-        state.scheduled=NO; UIView *host=state.host; if (!host) { return; }
-        NSArray *cells=[host isKindOfClass:UITableView.class]?((UITableView *)host).visibleCells:state.cells.allObjects;
-        @try { WXRenderMessageCells(cells,host); } @catch (NSException *e) {
+        UIView *host=state.host;
+        if (!host) { state.scheduled=NO; return; }
+        @try {
+            // Keep scheduled set during native layout to coalesce its nested
+            // callbacks rather than creating a second render for each child.
+            [host layoutIfNeeded];
+            NSArray *cells=[host isKindOfClass:UITableView.class]?((UITableView *)host).visibleCells:state.cells.allObjects;
+            WXRenderMessageCells(cells,host);
+        } @catch (NSException *e) {
             for (UITableViewCell *cell in state.cells.allObjects) { WXRestoreMessagePresentation(cell); }
             state.background.hidden=YES; state.metadata.hidden=YES; WXLogException(e,@"unified message presentation");
-        }
+        } @finally { state.scheduled=NO; }
     });
 }
 void WXScheduleMessagePresentation(id cell) {
@@ -394,7 +418,12 @@ void WXScheduleMessagePresentation(id cell) {
         if ([parent isKindOfClass:UITableView.class]) { WXMessageHost *state=WXHost(parent); [state.cells addObject:cell]; WXScheduleHost(state); return; }
     }
 }
-void WXInvalidateMessagePresentations(void) { for (WXMessageHost *host in WXHosts().allObjects) { WXScheduleHost(host); } }
+void WXInvalidateMessagePresentations(void) {
+    for (WXMessageHost *host in WXHosts().allObjects) {
+        for (UITableViewCell *cell in host.cells.allObjects) { [cell setNeedsLayout]; }
+        WXScheduleHost(host);
+    }
+}
 void WXInstallMessagePresentationHooks(void) {
     static BOOL installed=NO; if (installed) { return; } installed=YES;
     Class cls=UITableView.class; SEL selector=@selector(layoutSubviews);
