@@ -493,8 +493,8 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     CGFloat tsHeight = ceil(measured.height);
 
     // Insets derived from the measured text area, never hard-coded offsets.
-    CGFloat rightInset = bubbleRect.maxX - richRect.maxX;
-    CGFloat bottomInset = bubbleRect.maxY - richRect.maxY;
+    CGFloat rightInset = CGRectGetMaxX(bubbleRect) - CGRectGetMaxX(richRect);
+    CGFloat bottomInset = CGRectGetMaxY(bubbleRect) - CGRectGetMaxY(richRect);
     if (rightInset < 4.0) {
         rightInset = 10.0;
     }
@@ -503,24 +503,24 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     }
 
     CGFloat gap = 4.0;
-    CGFloat trailingSpace = (bubbleRect.maxX - rightInset) - lastLineRect.maxX;
+    CGFloat trailingSpace = (CGRectGetMaxX(bubbleRect) - rightInset) - CGRectGetMaxX(lastLineRect);
 
     // Default: bottom-right of the bubble, just under the text baseline.
-    CGFloat x = bubbleRect.maxX - rightInset - tsWidth;
-    CGFloat y = bubbleRect.maxY - bottomInset - tsHeight;
+    CGFloat x = CGRectGetMaxX(bubbleRect) - rightInset - tsWidth;
+    CGFloat y = CGRectGetMaxY(bubbleRect) - bottomInset - tsHeight;
 
     // If the last text line leaves enough room, keep the timestamp inline.
-    BOOL inline = trailingSpace >= tsWidth + gap;
-    if (inline) {
-        x = lastLineRect.maxX + gap;
-        y = lastLineRect.minY + (lastLineRect.height - tsHeight) * 0.5 + 1.0;
+    BOOL sameLine = trailingSpace >= tsWidth + gap;
+    if (sameLine) {
+        x = CGRectGetMaxX(lastLineRect) + gap;
+        y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 1.0;
     }
 
     // Stay inside the bubble.
-    CGFloat minX = bubbleRect.minX + 3.0;
-    CGFloat maxX = bubbleRect.maxX - 3.0 - tsWidth;
-    CGFloat minY = bubbleRect.minY + 1.0;
-    CGFloat maxY = bubbleRect.maxY - 1.0 - tsHeight;
+    CGFloat minX = CGRectGetMinX(bubbleRect) + 3.0;
+    CGFloat maxX = CGRectGetMaxX(bubbleRect) - 3.0 - tsWidth;
+    CGFloat minY = CGRectGetMinY(bubbleRect) + 1.0;
+    CGFloat maxY = CGRectGetMaxY(bubbleRect) - 1.0 - tsHeight;
     if (maxX < minX) {
         maxX = minX;
     }
@@ -551,9 +551,9 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
 
     if (WXMessageBubbleDebugLogCount < 8) {
         WXMessageBubbleDebugLogCount++;
-        WXLog(@"时间戳: sender=%d text=%@ font=%.1f inline=%d bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
+        WXLog(@"时间戳: sender=%d text=%@ font=%.1f sameLine=%d bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
               sender,
-              style.text, style.font.pointSize, inline,
+              style.text, style.font.pointSize, sameLine,
               WXGeometryDescription(bubbleRect),
               WXGeometryDescription(richRect),
               WXGeometryDescription(lastLineRect),
