@@ -276,7 +276,7 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
     if (![baseFont isKindOfClass:[UIFont class]]) {
         baseFont = [UIFont systemFontOfSize:17.0];
     }
-    CGFloat size = MAX(11.0, MIN(12.0, round(baseFont.pointSize * 0.7)));
+    CGFloat size = MAX(11.0, MIN(12.0, floor(baseFont.pointSize * 11.0 / 17.0)));
     UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightRegular];
 
     UIColor *color = nil;
@@ -505,16 +505,19 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         textWidth = CGRectGetWidth(richRect);
     }
 
-    // Widen the bubble so the timestamp fits on the last line without
-    // overlapping the message text (Telegram-style reserved gutter).
+    // Reserve a bottom-right gutter for the timestamp (Telegram-style): widen
+    // the bubble when the last line is short enough to fit the timestamp
+    // inline, otherwise drop the timestamp onto its own line below.
     CGFloat neededWidth = leftPad + textWidth + tsGap + tsWidth + tsRightPad;
-    CGFloat delta = neededWidth - CGRectGetWidth(bubbleRect);
-    if (delta < 0.0) {
-        delta = 0.0;
-    }
     CGFloat maxBubbleWidth = CGRectGetWidth(cellView.bounds) - 16.0;
-    if (CGRectGetWidth(bubbleRect) + delta > maxBubbleWidth) {
-        delta = MAX(0.0, maxBubbleWidth - CGRectGetWidth(bubbleRect));
+    BOOL fitsInline = neededWidth <= maxBubbleWidth;
+
+    CGFloat delta = 0.0;
+    if (fitsInline) {
+        delta = neededWidth - CGRectGetWidth(bubbleRect);
+        if (delta < 0.0) {
+            delta = 0.0;
+        }
     }
     if (delta > 0.0) {
         CGRect newBubble = bubbleRect;
@@ -536,9 +539,15 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         bubbleRect = newBubble;
     }
 
-    // Right-aligned on the last line, slightly below the text baseline.
+    // Right-aligned inside the bubble; slightly below the text baseline when
+    // inline, or on its own line below the last text line.
     CGFloat x = CGRectGetMaxX(bubbleRect) - tsRightPad - tsWidth;
-    CGFloat y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 2.0;
+    CGFloat y;
+    if (fitsInline) {
+        y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 2.0;
+    } else {
+        y = CGRectGetMaxY(lastLineRect) + 2.0;
+    }
 
     // Keep it inside the bubble.
     CGFloat minX = CGRectGetMinX(bubbleRect) + 2.0;
