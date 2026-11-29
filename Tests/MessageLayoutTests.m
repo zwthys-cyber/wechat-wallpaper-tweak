@@ -145,7 +145,7 @@ void RunMessageLayoutChecks(void) {
     Require(Find(host,@"wx.message.background").count==3 && Find(host,@"wx.message.metadata").count==3,@"25 layouts never duplicate backgrounds or metadata");
     Require(CGRectEqualToRect(Find(host,@"wx.message.background").firstObject.frame,background),@"repeated layout does not accumulate offsets or size");
     for (UIView *m in Find(host,@"wx.message.metadata")) {
-        Require([[m valueForKey:@"timeLabel"] font].pointSize==11,@"metadata uses regular 11 point type");
+        Require(((UILabel *)[m valueForKey:@"timeLabel"]).font.pointSize==11,@"metadata uses regular 11 point type");
         CAShapeLayer *status=[m valueForKey:@"statusLayer"];
         Require(CGPathIsEmpty(status.path),@"unknown delivery state never fabricates a check or read status");
     }

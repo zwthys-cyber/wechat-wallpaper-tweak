@@ -9,7 +9,15 @@
 static const void *WXModelKey=&WXModelKey, *WXStateKey=&WXStateKey, *WXHostKey=&WXHostKey;
 static const NSInteger WXLegacyTimeTag=0x57585454;
 static id WXGet(id object, NSString *key) {
-    @try { return [object valueForKey:key]; } @catch (__unused NSException *e) { return nil; }
+    if (!object) { return nil; }
+    static NSMutableSet<NSString *> *unsupported;
+    if (!unsupported) { unsupported=[NSMutableSet set]; }
+    NSString *signature=[NSString stringWithFormat:@"%@.%@",NSStringFromClass([object class]),key];
+    if ([unsupported containsObject:signature]) { return nil; }
+    @try { return [object valueForKey:key]; } @catch (NSException *e) {
+        if ([e.name isEqual:NSUndefinedKeyException]) { [unsupported addObject:signature]; }
+        return nil;
+    }
 }
 id WXMessageModelForCell(id cell) { return objc_getAssociatedObject(cell,WXModelKey) ?: WXGet(cell,@"viewModel"); }
 void WXCaptureMessageModel(id cell,id model) { objc_setAssociatedObject(cell,WXModelKey,model,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
@@ -175,10 +183,13 @@ static NSString *WXIdentity(id message) {
     }
     return [NSString stringWithFormat:@"pointer:%p",message];
 }
+@protocol WXNativeRichMetrics <NSObject>
+- (CGRect)frameOfLastLine;
+@end
 static CGRect WXNativeLastLine(UIView *rich,UIView *host,BOOL *known) {
     SEL selector=NSSelectorFromString(@"frameOfLastLine");
     if ([rich respondsToSelector:selector]) {
-        CGRect line=((CGRect (*)(id,SEL))objc_msgSend)(rich,selector);
+        CGRect line=[(id<WXNativeRichMetrics>)rich frameOfLastLine];
         if (isfinite(line.origin.x) && isfinite(line.origin.y) && !CGRectIsEmpty(line) && CGRectContainsRect(CGRectInset(rich.bounds,-1,-1),line)) {
             *known=YES; return [rich convertRect:line toView:host];
         }

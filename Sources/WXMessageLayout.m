@@ -5,48 +5,49 @@
 
 WXMessageLayoutResult *WXLayoutMessage(WXMessageLayoutInput *i) {
     WXMessageLayoutResult *r = [WXMessageLayoutResult new];
-    if (CGRectIsEmpty(i.nativeBubble) || CGRectIsEmpty(i.available) || CGRectIsNull(i.content)) { return r; }
+    CGRect bubble=CGRectZero, metadata=CGRectZero;
+    if (CGRectIsEmpty(i.nativeBubble) || CGRectIsEmpty(i.available) || CGRectIsNull(i.content)) { r.bubble=bubble; r.metadata=metadata; return r; }
     CGFloat right = 9, bottom = 5, gap = 5;
-    r.bubble = CGRectUnion(i.nativeBubble, CGRectInset(i.content, -11, -8));
-    r.bubble.origin.x = MAX(CGRectGetMinX(i.available), r.bubble.origin.x);
-    r.bubble.size.width = MIN(r.bubble.size.width, CGRectGetMaxX(i.available) - r.bubble.origin.x);
+    bubble = CGRectUnion(i.nativeBubble, CGRectInset(i.content, -11, -8));
+    bubble.origin.x = MAX(CGRectGetMinX(i.available), bubble.origin.x);
+    bubble.size.width = MIN(bubble.size.width, CGRectGetMaxX(i.available) - bubble.origin.x);
     CGSize m = i.metadataSize;
-    if (m.width <= 0) { r.fits = CGRectContainsRect(i.available, r.bubble); return r; }
+    if (m.width <= 0) { r.fits = CGRectContainsRect(i.available, bubble); r.bubble=bubble; r.metadata=metadata; return r; }
     if (i.overlayMedia) {
-        r.bubble = i.nativeBubble;
-        r.metadata = CGRectMake(CGRectGetMaxX(r.bubble)-right-m.width, CGRectGetMaxY(r.bubble)-bottom-m.height, m.width, m.height);
-        r.fits = CGRectContainsRect(r.bubble, r.metadata); return r;
+        bubble = i.nativeBubble;
+        metadata = CGRectMake(CGRectGetMaxX(bubble)-right-m.width, CGRectGetMaxY(bubble)-bottom-m.height, m.width, m.height);
+        r.fits = CGRectContainsRect(bubble, metadata); r.bubble=bubble; r.metadata=metadata; return r;
     }
     CGFloat lineEnd = CGRectGetMaxX(i.lastLine);
-    CGFloat space = CGRectGetMaxX(r.bubble) - right - m.width - gap - lineEnd;
+    CGFloat space = CGRectGetMaxX(bubble) - right - m.width - gap - lineEnd;
     CGFloat extra = MAX(0, -space);
     BOOL lineAtBottom = i.lastLineKnown && fabs(CGRectGetMaxY(i.lastLine) - CGRectGetMaxY(i.content)) < 3;
-    BOOL canWiden = i.outgoing ? CGRectGetMinX(r.bubble)-extra >= CGRectGetMinX(i.available)
-                              : CGRectGetMaxX(r.bubble)+extra <= CGRectGetMaxX(i.available);
+    BOOL canWiden = i.outgoing ? CGRectGetMinX(bubble)-extra >= CGRectGetMinX(i.available)
+                              : CGRectGetMaxX(bubble)+extra <= CGRectGetMaxX(i.available);
     r.inlineMetadata = lineAtBottom && canWiden;
     if (r.inlineMetadata) {
-        if (i.outgoing) { r.bubble.origin.x -= extra; r.contentShiftX = -extra; }
-        r.bubble.size.width += extra;
+        if (i.outgoing) { bubble.origin.x -= extra; r.contentShiftX = -extra; }
+        bubble.size.width += extra;
         CGFloat y = CGRectGetMaxY(i.lastLine) - m.height;
-        r.metadata = CGRectMake(CGRectGetMaxX(r.bubble)-right-m.width, y, m.width, m.height);
-        r.bubble.size.height = MAX(r.bubble.size.height, CGRectGetMaxY(r.metadata)+bottom-r.bubble.origin.y);
+        metadata = CGRectMake(CGRectGetMaxX(bubble)-right-m.width, y, m.width, m.height);
+        bubble.size.height = MAX(bubble.size.height, CGRectGetMaxY(metadata)+bottom-bubble.origin.y);
     } else {
         // Never clamp a footer back onto the last text line. Its full size
         // participates in the bubble envelope, including quotes and segments.
         CGFloat y = CGRectGetMaxY(i.content) + 2;
-        r.metadata = CGRectMake(CGRectGetMaxX(r.bubble)-right-m.width, y, m.width, m.height);
+        metadata = CGRectMake(CGRectGetMaxX(bubble)-right-m.width, y, m.width, m.height);
         CGFloat minWidth = m.width + right + 11;
-        if (r.bubble.size.width < minWidth) {
-            CGFloat delta = minWidth-r.bubble.size.width;
-            if (i.outgoing) { r.bubble.origin.x -= delta; r.contentShiftX = -delta; }
-            r.bubble.size.width = minWidth;
-            r.metadata.origin.x = CGRectGetMaxX(r.bubble)-right-m.width;
+        if (bubble.size.width < minWidth) {
+            CGFloat delta = minWidth-bubble.size.width;
+            if (i.outgoing) { bubble.origin.x -= delta; r.contentShiftX = -delta; }
+            bubble.size.width = minWidth;
+            metadata.origin.x = CGRectGetMaxX(bubble)-right-m.width;
         }
-        r.bubble.size.height = MAX(r.bubble.size.height, CGRectGetMaxY(r.metadata)+bottom-r.bubble.origin.y);
+        bubble.size.height = MAX(bubble.size.height, CGRectGetMaxY(metadata)+bottom-bubble.origin.y);
     }
-    r.requiredHeight = MAX(0, CGRectGetMaxY(r.bubble)-CGRectGetMaxY(i.available));
-    r.fits = CGRectContainsRect(i.available, r.bubble) && CGRectContainsRect(r.bubble, r.metadata);
-    return r;
+    r.requiredHeight = MAX(0, CGRectGetMaxY(bubble)-CGRectGetMaxY(i.available));
+    r.fits = CGRectContainsRect(i.available, bubble) && CGRectContainsRect(bubble, metadata);
+    r.bubble=bubble; r.metadata=metadata; return r;
 }
 
 UIBezierPath *WXMessageOutline(CGRect rect, BOOL outgoing, BOOL previous, BOOL next) {
