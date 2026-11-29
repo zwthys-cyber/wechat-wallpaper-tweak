@@ -29,4 +29,8 @@ FOUNDATION_EXPORT UIViewController * _Nullable WXTopViewController(void);
 FOUNDATION_EXPORT NSString *WXViewClassChain(UIView *view);
 FOUNDATION_EXPORT NSString *WXGeometryDescription(CGRect rect);
 
+FOUNDATION_EXPORT UIColor *WXBubbleFillColor(BOOL outgoing, BOOL dark);
+FOUNDATION_EXPORT UIBezierPath * _Nullable WXBubbleBezierPath(CGRect bodyRect, BOOL outgoing);
+FOUNDATION_EXPORT UIImage * _Nullable WXCheckmarkImage(BOOL doubleCheck, UIColor *color, CGFloat pointSize);
+
 NS_ASSUME_NONNULL_END

@@ -12,7 +12,7 @@
 NSNotificationName const WXWallpaperConfigDidChangeNotification = @"WXWallpaperConfigDidChangeNotification";
 
 NSString *WXWallpaperVersion(void) {
-    return @"0.3.2";
+    return @"0.4.0";
 }
 
 NSString *WXWallpaperLogPath(void) {
@@ -362,4 +362,68 @@ NSString *WXViewClassChain(UIView *view) {
 
 NSString *WXGeometryDescription(CGRect rect) {
     return [NSString stringWithFormat:@"{%.1f,%.1f %.1fx%.1f}", rect.origin.x, rect.origin.y, rect.size.width, rect.size.height];
+}
+
+UIColor *WXBubbleFillColor(BOOL outgoing, BOOL dark) {
+    if (outgoing) {
+        return dark ? [UIColor colorWithRed:0.35 green:0.45 blue:0.20 alpha:1.0]
+                    : [UIColor colorWithRed:0.85 green:0.94 blue:0.55 alpha:1.0];
+    }
+    return dark ? [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0]
+                : [UIColor whiteColor];
+}
+
+UIBezierPath *WXBubbleBezierPath(CGRect bodyRect, BOOL outgoing) {
+    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:bodyRect cornerRadius:18.0];
+    CGFloat tailW = 7.0;
+    CGFloat tailH = 9.0;
+    CGFloat tailY = CGRectGetMaxY(bodyRect) - 16.0;
+    if (outgoing) {
+        CGFloat x0 = CGRectGetMaxX(bodyRect);
+        [path moveToPoint:CGPointMake(x0 - 3.0, tailY)];
+        [path addQuadCurveToPoint:CGPointMake(x0 + tailW, tailY + 4.0)
+                     controlPoint:CGPointMake(x0 + tailW, tailY + 1.0)];
+        [path addQuadCurveToPoint:CGPointMake(x0 - 2.0, tailY + tailH)
+                     controlPoint:CGPointMake(x0 + tailW, tailY + tailH - 1.0)];
+        [path closePath];
+    } else {
+        CGFloat x0 = CGRectGetMinX(bodyRect);
+        [path moveToPoint:CGPointMake(x0 + 3.0, tailY)];
+        [path addQuadCurveToPoint:CGPointMake(x0 - tailW, tailY + 4.0)
+                     controlPoint:CGPointMake(x0 - tailW, tailY + 1.0)];
+        [path addQuadCurveToPoint:CGPointMake(x0 + 2.0, tailY + tailH)
+                     controlPoint:CGPointMake(x0 - tailW, tailY + tailH - 1.0)];
+        [path closePath];
+    }
+    return path;
+}
+
+UIImage *WXCheckmarkImage(BOOL doubleCheck, UIColor *color, CGFloat pointSize) {
+    CGFloat scale = [UIScreen mainScreen].scale;
+    CGFloat w = doubleCheck ? pointSize * 1.5 : pointSize;
+    CGFloat h = pointSize;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = scale;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(w, h) format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        UIBezierPath *check = [UIBezierPath bezierPath];
+        check.lineWidth = MAX(1.2, pointSize * 0.14);
+        check.lineCapStyle = kCGLineCapRound;
+        check.lineJoinStyle = kCGLineJoinRound;
+        if (doubleCheck) {
+            [check moveToPoint:CGPointMake(0.0, h * 0.55)];
+            [check addLineToPoint:CGPointMake(w * 0.20, h * 0.80)];
+            [check addLineToPoint:CGPointMake(w * 0.52, h * 0.25)];
+            [check moveToPoint:CGPointMake(w * 0.34, h * 0.55)];
+            [check addLineToPoint:CGPointMake(w * 0.52, h * 0.76)];
+            [check addLineToPoint:CGPointMake(w * 1.0, h * 0.14)];
+        } else {
+            [check moveToPoint:CGPointMake(w * 0.10, h * 0.55)];
+            [check addLineToPoint:CGPointMake(w * 0.40, h * 0.82)];
+            [check addLineToPoint:CGPointMake(w * 0.90, h * 0.22)];
+        }
+        [color setStroke];
+        [check stroke];
+    }];
 }

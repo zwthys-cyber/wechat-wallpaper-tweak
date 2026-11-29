@@ -323,13 +323,13 @@
         _textLabel.text = text;
         _textLabel.numberOfLines = 0;
         _textLabel.font = [UIFont systemFontOfSize:13.0];
-        _textLabel.textColor = [UIColor colorWithWhite:0.09 alpha:1.0];
+        _textLabel.textColor = [UIColor blackColor];
         [self addSubview:_textLabel];
 
         _timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _timeLabel.text = outgoing ? [time stringByAppendingString:@" ✓"] : time;
-        _timeLabel.font = [UIFont systemFontOfSize:10.0];
-        _timeLabel.textColor = outgoing ? [UIColor colorWithRed:0.39 green:0.58 blue:0.30 alpha:1.0] : [UIColor colorWithWhite:0.66 alpha:1.0];
+        _timeLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+        _timeLabel.textColor = outgoing ? [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0] : [UIColor colorWithWhite:0.55 alpha:1.0];
         _timeLabel.textAlignment = NSTextAlignmentRight;
         [self addSubview:_timeLabel];
 
@@ -360,28 +360,10 @@
 
 - (void)drawRect:(CGRect)rect {
     CGFloat bodyX = self.isOutgoing ? 0.0 : 8.0;
-    CGFloat bodyWidth = _bubbleWidth;
-    CGFloat bodyHeight = _bubbleHeight;
-    UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bodyX, 0.0, bodyWidth, bodyHeight)
-                                                   cornerRadius:6.0];
-    CGFloat tailY = bodyHeight - 16.0;
-    if (self.isOutgoing) {
-        UIBezierPath *tail = [UIBezierPath bezierPath];
-        [tail moveToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY)];
-        [tail addLineToPoint:CGPointMake(bodyX + bodyWidth + 6.0, tailY + 3.0)];
-        [tail addLineToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY + 9.0)];
-        [tail closePath];
-        [path appendPath:tail];
-    } else {
-        UIBezierPath *tail = [UIBezierPath bezierPath];
-        [tail moveToPoint:CGPointMake(bodyX + 1.0, tailY)];
-        [tail addLineToPoint:CGPointMake(bodyX - 6.0, tailY + 3.0)];
-        [tail addLineToPoint:CGPointMake(bodyX + 1.0, tailY + 9.0)];
-        [tail closePath];
-        [path appendPath:tail];
-    }
-    UIColor *fill = self.isOutgoing ? [UIColor colorWithRed:0.584 green:0.925 blue:0.412 alpha:1.0] : [UIColor whiteColor];
-    [fill setFill];
+    CGRect body = CGRectMake(bodyX, 0.0, _bubbleWidth, _bubbleHeight);
+    UIBezierPath *path = WXBubbleBezierPath(body, self.isOutgoing);
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    [WXBubbleFillColor(self.isOutgoing, dark) setFill];
     [path fill];
 }
 

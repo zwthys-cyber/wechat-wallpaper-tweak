@@ -144,102 +144,46 @@ static NSString *WXFormatTime(NSTimeInterval timestamp) {
     return [formatter stringFromDate:date];
 }
 
-static NSString *WXStatusText(id viewModel, BOOL sender, BOOL replied) {
+typedef NS_ENUM(NSInteger, WXMessageStatus) {
+    WXMessageStatusNone = 0,
+    WXMessageStatusSending,
+    WXMessageStatusSent,
+    WXMessageStatusRead,
+    WXMessageStatusFailed,
+};
+
+static WXMessageStatus WXMessageStatusFor(id viewModel, id message, BOOL sender) {
     if (!sender) {
-        return @"";
+        return WXMessageStatusNone;
     }
     @try {
         if ([viewModel respondsToSelector:@selector(isShowSendFailView)] && [viewModel isShowSendFailView]) {
-            return @"!";
+            return WXMessageStatusFailed;
         }
         if ([viewModel respondsToSelector:@selector(isShowSendingView)] && [viewModel isShowSendingView]) {
-            return @"…";
+            return WXMessageStatusSending;
         }
     } @catch (__unused NSException *exception) {
     }
-    switch (WXMessageBubbleStatusModeValue()) {
-        case WXMessageBubbleStatusModeReplied:
-            return replied ? @"✓✓" : @"✓";
-        case WXMessageBubbleStatusModeDoubleCheck:
-            return @"✓✓";
-        case WXMessageBubbleStatusModeSingleCheck:
-        case WXMessageBubbleStatusModeReal:
-        default:
-            return @"✓";
-    }
-}
-
-#pragma mark - Reply map (conversation)
-
-static NSString *WXConversationKeyForMessage(id message, BOOL sender);
-static NSTimeInterval WXLatestIncomingForKey(NSString *key);
-static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp);
-
-static NSMutableDictionary<NSString *, NSNumber *> *WXConversationIncomingMap(void) {
-    static NSMutableDictionary<NSString *, NSNumber *> *map = nil;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        map = [NSMutableDictionary dictionary];
-    });
-    return map;
-}
-
-static NSString *WXConversationKeyForMessage(id message, BOOL sender) {
-    NSString *from = nil;
-    NSString *to = nil;
+    // Real, verifiable read state: WeChat sets m_uiStatus == 3 when the peer
+    // has read the message. Never fabricate read from a reply heuristic.
+    NSInteger status = 0;
     @try {
-        id value = [message valueForKey:@"m_nsFromUsr"];
-        if ([value isKindOfClass:[NSString class]]) {
-            from = value;
-        }
-        value = [message valueForKey:@"m_nsToUsr"];
-        if ([value isKindOfClass:[NSString class]]) {
-            to = value;
-        }
+        id value = [message valueForKey:@"m_uiStatus"];
+        status = [value integerValue];
     } @catch (__unused NSException *exception) {
     }
-    NSString *key = sender ? to : from;
-    if (key.length == 0) {
-        key = sender ? from : to;
+    if (status == 3) {
+        return WXMessageStatusRead;
     }
-    return key.length > 0 ? key : @"";
-}
-
-static NSTimeInterval WXLatestIncomingForKey(NSString *key) {
-    if (key.length == 0) {
-        return 0.0;
-    }
-    @synchronized (WXConversationIncomingMap()) {
-        NSNumber *value = [WXConversationIncomingMap() objectForKey:key];
-        return value != nil ? value.doubleValue : 0.0;
-    }
-}
-
-static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp) {
-    if (key.length == 0 || timestamp <= 0.0) {
-        return;
-    }
-    BOOL increased = NO;
-    @synchronized (WXConversationIncomingMap()) {
-        NSNumber *value = [WXConversationIncomingMap() objectForKey:key];
-        if (value == nil || timestamp > value.doubleValue) {
-            [WXConversationIncomingMap() setObject:@(timestamp) forKey:key];
-            increased = YES;
-        }
-    }
-    if (increased) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            WXRefreshMessageBubbleLabels();
-        });
-    }
+    return WXMessageStatusSent;
 }
 
 #pragma mark - Timestamp style
 
 @interface WXTimestampStyle : NSObject
 @property (nonatomic, copy) NSString *time;
-@property (nonatomic, copy) NSString *status;
-@property (nonatomic, copy) NSString *text;
+@property (nonatomic, assign) WXMessageStatus status;
 @property (nonatomic, strong) UIFont *font;
 @property (nonatomic, strong) UIColor *color;
 @end
@@ -261,12 +205,7 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
         return nil;
     }
 
-    NSString *key = WXConversationKeyForMessage(message, sender);
-    if (!sender) {
-        WXNoteIncomingForKey(key, timestamp);
-    }
-    BOOL replied = sender && WXLatestIncomingForKey(key) > timestamp;
-    NSString *status = WXStatusText(viewModel, sender, replied);
+    WXMessageStatus status = WXMessageStatusFor(viewModel, message, sender);
     NSString *time = WXFormatTime(timestamp);
 
     UIFont *baseFont = nil;
@@ -280,11 +219,9 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
     UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightRegular];
 
     UIColor *color = nil;
-    if ([status isEqualToString:@"!"]) {
-        color = [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0];
-    } else if (sender) {
-        color = dark ? [UIColor colorWithRed:0.58 green:0.80 blue:0.50 alpha:1.0]
-                     : [UIColor colorWithRed:0.16 green:0.45 blue:0.24 alpha:1.0];
+    if (sender) {
+        color = dark ? [UIColor colorWithRed:0.60 green:0.78 blue:0.48 alpha:1.0]
+                     : [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0];
     } else {
         color = dark ? [UIColor colorWithRed:0.72 green:0.72 blue:0.76 alpha:1.0]
                      : [UIColor colorWithRed:0.55 green:0.55 blue:0.58 alpha:1.0];
@@ -292,8 +229,7 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
 
     WXTimestampStyle *style = [[WXTimestampStyle alloc] init];
     style.time = time;
-    style.status = status ?: @"";
-    style.text = status.length > 0 ? [NSString stringWithFormat:@"%@ %@", time, status] : time;
+    style.status = status;
     style.font = font;
     style.color = color;
     return style;
@@ -355,36 +291,13 @@ static UIImage *WXBubbleImage(BOOL outgoing, BOOL dark) {
     }
     CGSize size = CGSizeMake(80.0, 80.0);
     CGFloat tailWidth = 7.0;
-    CGFloat radius = 16.0;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        UIColor *fill = nil;
-        if (outgoing) {
-            fill = dark ? [UIColor colorWithRed:0.22 green:0.47 blue:0.21 alpha:1.0]
-                        : [UIColor colorWithRed:0.584 green:0.925 blue:0.412 alpha:1.0];
-        } else {
-            fill = dark ? [UIColor colorWithRed:0.16 green:0.16 blue:0.17 alpha:1.0]
-                        : [UIColor whiteColor];
-        }
         CGFloat bodyX = outgoing ? 0.0 : tailWidth;
-        CGFloat bodyWidth = size.width - tailWidth;
-        UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(bodyX, 0.0, bodyWidth, size.height)
-                                                       cornerRadius:radius];
-        CGFloat tailY = size.height - 18.0;
-        UIBezierPath *tail = [UIBezierPath bezierPath];
-        if (outgoing) {
-            [tail moveToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY)];
-            [tail addLineToPoint:CGPointMake(bodyX + bodyWidth + tailWidth - 1.0, tailY + 4.0)];
-            [tail addLineToPoint:CGPointMake(bodyX + bodyWidth - 1.0, tailY + 11.0)];
-        } else {
-            [tail moveToPoint:CGPointMake(bodyX + 1.0, tailY)];
-            [tail addLineToPoint:CGPointMake(bodyX - tailWidth + 1.0, tailY + 4.0)];
-            [tail addLineToPoint:CGPointMake(bodyX + 1.0, tailY + 11.0)];
-        }
-        [tail closePath];
-        [path appendPath:tail];
-        [fill setFill];
+        CGRect body = CGRectMake(bodyX, 0.0, size.width - tailWidth, size.height);
+        UIBezierPath *path = WXBubbleBezierPath(body, outgoing);
+        [WXBubbleFillColor(outgoing, dark) setFill];
         [path fill];
     }];
     CGFloat leftCap = outgoing ? 20.0 : 27.0;
@@ -489,9 +402,20 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         richRect = bubbleRect;
     }
 
-    CGSize measured = [style.text sizeWithAttributes:@{ NSFontAttributeName: style.font }];
-    CGFloat tsWidth = ceil(measured.width);
-    CGFloat tsHeight = ceil(measured.height);
+    NSDictionary *timeAttrs = @{ NSFontAttributeName: style.font };
+    CGFloat timeWidth = ceil([style.time sizeWithAttributes:timeAttrs].width);
+    CGFloat tsHeight = ceil([style.time sizeWithAttributes:timeAttrs].height);
+    CGFloat statusWidth = 0.0;
+    if (style.status != WXMessageStatusNone) {
+        if (style.status == WXMessageStatusSent || style.status == WXMessageStatusRead) {
+            statusWidth = ceil(style.font.pointSize * (style.status == WXMessageStatusRead ? 1.5 : 1.0));
+        } else {
+            NSString *s = (style.status == WXMessageStatusFailed) ? @"!" : @"…";
+            statusWidth = ceil([s sizeWithAttributes:timeAttrs].width);
+        }
+        statusWidth += 3.0;
+    }
+    CGFloat tsWidth = ceil(timeWidth + statusWidth);
 
     // Layout insets (not positional hard-coding).
     CGFloat tsRightPad = 8.0;
@@ -575,18 +499,35 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         label.lineBreakMode = NSLineBreakByClipping;
         [cellView addSubview:label];
     }
-    label.text = style.text;
-    label.font = style.font;
-    label.textColor = style.color;
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:style.time
+                                                                             attributes:@{ NSFontAttributeName: style.font,
+                                                                                           NSForegroundColorAttributeName: style.color }];
+    if (style.status == WXMessageStatusSent || style.status == WXMessageStatusRead) {
+        UIImage *check = WXCheckmarkImage(style.status == WXMessageStatusRead, style.color, style.font.pointSize);
+        NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
+        attachment.image = check;
+        attachment.bounds = CGRectMake(0.0, -2.0, check.size.width, check.size.height);
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{ NSFontAttributeName: style.font }]];
+        [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
+    } else if (style.status == WXMessageStatusFailed || style.status == WXMessageStatusSending) {
+        NSString *s = (style.status == WXMessageStatusFailed) ? @"!" : @"…";
+        UIColor *sc = (style.status == WXMessageStatusFailed)
+            ? [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0]
+            : [UIColor colorWithWhite:0.55 alpha:1.0];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:s]
+                                                                     attributes:@{ NSFontAttributeName: style.font,
+                                                                                   NSForegroundColorAttributeName: sc }]];
+    }
+    label.attributedText = attr;
     label.hidden = NO;
-    label.frame = CGRectMake(x, y, tsWidth, tsHeight);
+    label.frame = CGRectMake(x, y, tsWidth + 4.0, tsHeight);
     [cellView bringSubviewToFront:label];
 
     if (WXMessageBubbleDebugLogCount < 8) {
         WXMessageBubbleDebugLogCount++;
-        WXLog(@"时间戳: sender=%d text=%@ font=%.1f delta=%.0f bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
+        WXLog(@"时间戳: sender=%d time=%@ status=%ld font=%.1f delta=%.0f bubble=%@ rich=%@ lastLine=%@ size=%.0fx%.0f frame=%@",
               sender,
-              style.text, style.font.pointSize, delta,
+              style.time, (long)style.status, style.font.pointSize, delta,
               WXGeometryDescription(bubbleRect),
               WXGeometryDescription(richRect),
               WXGeometryDescription(lastLineRect),
