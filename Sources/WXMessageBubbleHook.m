@@ -421,32 +421,99 @@ static NSAttributedString *WXAttributedTextWithTime(id viewModel, NSAttributedSt
     return result;
 }
 
-static NSAttributedString *(*WXOriginalContentText)(id, SEL) = NULL;
-static NSAttributedString *(*WXOriginalOriginContentText)(id, SEL) = NULL;
 
-static NSAttributedString *WXContentTextHook(id self, SEL _cmd) {
-    NSAttributedString *original = WXOriginalContentText != NULL ? WXOriginalContentText(self, _cmd) : nil;
-    if (![original isKindOfClass:[NSAttributedString class]]) {
+static NSString *WXStringWithTime(id viewModel, NSString *original) {
+    if (![original isKindOfClass:[NSString class]] || original.length == 0) {
+        return original;
+    }
+    if (!WXMessageBubbleInfoEnabled()) {
         return original;
     }
     @try {
-        return WXAttributedTextWithTime(self, original);
+        id message = nil;
+        if ([viewModel respondsToSelector:@selector(messageWrap)]) {
+            message = [viewModel messageWrap];
+        }
+        BOOL sender = NO;
+        if ([viewModel respondsToSelector:@selector(isSender)]) {
+            sender = [viewModel isSender];
+        }
+        NSTimeInterval timestamp = message != nil ? WXMessageTimestamp(message) : 0.0;
+        if (message == nil || timestamp <= 0.0) {
+            return original;
+        }
+        NSString *key = WXConversationKeyForMessage(message, sender);
+        if (!sender) {
+            WXNoteIncomingForKey(key, timestamp);
+        }
+        BOOL replied = sender && WXLatestIncomingForKey(key) > timestamp;
+        NSString *status = WXStatusText(viewModel, sender, replied);
+        NSString *time = WXFormatTime(timestamp);
+        NSString *timeAndStatus = status.length > 0
+            ? [NSString stringWithFormat:@"%@ %@", time, status]
+            : time;
+        NSString *suffix = [NSString stringWithFormat:@" %@", timeAndStatus];
+        if ([original hasSuffix:suffix]) {
+            return original;
+        }
+        NSString *result = [original stringByAppendingString:suffix];
+        static NSInteger logCount = 0;
+        if (logCount < 6) {
+            logCount++;
+            WXLog(@"文本时间(字符串): len=%lu sender=%d time=%@ status=%@", (unsigned long)original.length, sender, time, status);
+        }
+        return result;
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"WXStringWithTime");
+    }
+    return original;
+}
+
+static id (*WXOriginalContentText)(id, SEL) = NULL;
+static id (*WXOriginalOriginContentText)(id, SEL) = NULL;
+static id (*WXOriginalVisibleTextContent)(id, SEL) = NULL;
+static NSInteger WXTextHookDebugCount = 0;
+
+static void WXLogTextObject(id viewModel, id original, NSString *context) {
+    if (WXTextHookDebugCount < 10) {
+        WXTextHookDebugCount++;
+        WXLog(@"%@: vm=%@ result=%@ len=%@", context,
+              NSStringFromClass([viewModel class]),
+              original != nil ? NSStringFromClass([original class]) : @"nil",
+              [original respondsToSelector:@selector(length)] ? @([original length]) : @"-");
+    }
+}
+
+static id WXApplyTimeToTextObject(id viewModel, id original, NSString *context) {
+    WXLogTextObject(viewModel, original, context);
+    if ([original isKindOfClass:[NSAttributedString class]]) {
+        return WXAttributedTextWithTime(viewModel, original);
+    }
+    if ([original isKindOfClass:[NSString class]]) {
+        return WXStringWithTime(viewModel, original);
+    }
+    return original;
+}
+
+static id WXContentTextHook(id self, SEL _cmd) {
+    id original = WXOriginalContentText != NULL ? WXOriginalContentText(self, _cmd) : nil;
+    @try {
+        return WXApplyTimeToTextObject(self, original, @"contentText");
     } @catch (NSException *exception) {
         WXLogException(exception, @"TextMessageViewModel contentText hook");
     }
     return original;
 }
 
-static NSAttributedString *WXOriginContentTextHook(id self, SEL _cmd) {
-    NSAttributedString *original = WXOriginalOriginContentText != NULL ? WXOriginalOriginContentText(self, _cmd) : nil;
-    if (![original isKindOfClass:[NSAttributedString class]]) {
-        return original;
-    }
-    @try {
-        return WXAttributedTextWithTime(self, original);
-    } @catch (NSException *exception) {
-        WXLogException(exception, @"TextMessageViewModel originContentText hook");
-    }
+static id WXOriginContentTextHook(id self, SEL _cmd) {
+    id original = WXOriginalOriginContentText != NULL ? WXOriginalOriginContentText(self, _cmd) : nil;
+    WXLogTextObject(self, original, @"originContentText(log only)");
+    return original;
+}
+
+static id WXVisibleTextContentHook(id self, SEL _cmd) {
+    id original = WXOriginalVisibleTextContent != NULL ? WXOriginalVisibleTextContent(self, _cmd) : nil;
+    WXLogTextObject(self, original, @"visibleTextContent(log only)");
     return original;
 }
 
@@ -835,7 +902,17 @@ void WXInstallMessageBubbleHooks(void) {
 
     Class textViewModelClass = NSClassFromString(@"TextMessageViewModel");
     if (textViewModelClass != Nil) {
+        Method contentMethod = class_getInstanceMethod(textViewModelClass, @selector(contentText));
+        Method originMethod = class_getInstanceMethod(textViewModelClass, @selector(originContentText));
+        Method visibleMethod = class_getInstanceMethod(textViewModelClass, @selector(visibleTextContent));
+        WXLog(@"TextMessageViewModel methods: content=%p type=%s origin=%p visible=%p",
+              contentMethod, contentMethod != NULL ? method_getTypeEncoding(contentMethod) : "",
+              originMethod, visibleMethod);
         WXSwizzleInstanceMethod(textViewModelClass, @selector(contentText), (IMP)WXContentTextHook, (IMP *)&WXOriginalContentText);
+        WXSwizzleInstanceMethod(textViewModelClass, @selector(originContentText), (IMP)WXOriginContentTextHook, (IMP *)&WXOriginalOriginContentText);
+        WXSwizzleInstanceMethod(textViewModelClass, @selector(visibleTextContent), (IMP)WXVisibleTextContentHook, (IMP *)&WXOriginalVisibleTextContent);
+    } else {
+        WXLog(@"TextMessageViewModel not found");
     }
     installed = YES;
     dispatch_once(&observerOnce, ^{
