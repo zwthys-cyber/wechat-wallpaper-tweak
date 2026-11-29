@@ -53,7 +53,8 @@ static void WXRestoreLabel(UILabel *label) {
 static BOOL WXIsServiceView(UIView *view) {
     NSArray *names = @[@"TimeMessageCellView", @"ChatTimeCellView", @"TimeCellView",
                        @"MessageTimeCellView", @"SysMessageCellView", @"SystemMessageCellView",
-                       @"SysMsgCellView", @"ChatSysMessageCellView", @"PatMessageCellView"];
+                       @"SysMsgCellView", @"ChatSysMessageCellView", @"PatMessageCellView",
+                       @"AppPatMessageCellView"];
     for (NSString *name in names) {
         Class cls = NSClassFromString(name);
         if (cls != Nil && [view isKindOfClass:cls]) {
@@ -136,12 +137,52 @@ static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRo
     return matchedLabels;
 }
 
+static void WXAppendReadabilityTree(UIView *view, NSUInteger depth, NSUInteger *remaining,
+                                    NSMutableString *shape, NSMutableString *details) {
+    if (depth > 7 || *remaining == 0) {
+        return;
+    }
+    (*remaining)--;
+    NSString *name = NSStringFromClass(view.class);
+    [shape appendFormat:@"%lu:%@;", (unsigned long)depth, name];
+    NSString *indent = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+    [details appendFormat:@"%@%@ %@ hidden=%d alpha=%.2f UILabel=%d textColorProperty=%d\n",
+        indent, name, WXGeometryDescription(view.frame), view.hidden, view.alpha,
+        [view isKindOfClass:[UILabel class]],
+        [view respondsToSelector:@selector(textColor)] && [view respondsToSelector:@selector(setTextColor:)]];
+    for (UIView *child in view.subviews) {
+        WXAppendReadabilityTree(child, depth + 1, remaining, shape, details);
+    }
+}
+
+static void WXLogReadabilityTree(UIView *root) {
+    static NSMutableSet<NSString *> *loggedShapes;
+    if (loggedShapes == nil) {
+        loggedShapes = [NSMutableSet set];
+    }
+    // Different quote and service layouts may share the same root class.
+    // Capture up to 12 distinct class trees per process, not just the first
+    // TextMessageCellView. Only class names and display metrics are logged.
+    if (loggedShapes.count >= 12) {
+        return;
+    }
+    NSMutableString *shape = [NSMutableString string];
+    NSMutableString *details = [NSMutableString string];
+    NSUInteger remaining = 64;
+    WXAppendReadabilityTree(root, 0, &remaining, shape, details);
+    if (![loggedShapes containsObject:shape]) {
+        [loggedShapes addObject:[shape copy]];
+        WXLog(@"壁纸文字视图结构（不含消息内容）:\n%@", details);
+    }
+}
+
 void WXApplyMessageReadability(id cell) {
     UIView *root = WXReadabilityCellView(cell);
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     BOOL enabled = WXMessageReadabilityEnabled() && config.enabled && config.image != nil;
     NSUInteger matched = WXVisitReadability(root, root, WXReadabilityRoleNone, enabled, 0);
     if (enabled && root != nil) {
+        WXLogReadabilityTree(root);
         static NSMutableSet<NSString *> *loggedClasses;
         if (loggedClasses == nil) {
             loggedClasses = [NSMutableSet set];
