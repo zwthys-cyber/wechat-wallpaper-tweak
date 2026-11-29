@@ -80,7 +80,7 @@ BOOL WXBindMessageRows(UITableView *table,NSArray<UITableViewCell *> *cells) {
             NSIndexPath *index=[table indexPathForCell:cell]; id model=WXMessageModelForCell(cell);
             if (index && model) { checked++; if (Model(state,index)!=model) { valid=NO; break; } }
         }
-        if (valid && checked>0) { return YES; }
+        if (valid && checked>0 && InstallHeight(table,state)) { return YES; }
     }
     if (state) { [state.metrics removeAllObjects]; state.dirty=YES; WXCommitMessageRows(table); state.source=nil; state.ivar=NULL; }
     NSUInteger rows=[table numberOfRowsInSection:0];
@@ -158,7 +158,7 @@ void WXCommitMessageRows(UITableView *table) {
         CGFloat relative=anchor?CGRectGetMinY([table rectForRowAtIndexPath:anchor])-table.contentOffset.y:0;
         BOOL bottom=table.contentOffset.y+table.bounds.size.height-table.adjustedContentInset.bottom>=table.contentSize.height-2;
         state.dirty=NO; state.updating=YES;
-        [UIView performWithoutAnimation:^{
+        @try { [UIView performWithoutAnimation:^{
             [table performBatchUpdates:nil completion:^(__unused BOOL finished) {
                 state.updating=NO;
                 CGFloat maxOffset=MAX(-table.adjustedContentInset.top,table.contentSize.height-table.bounds.size.height+table.adjustedContentInset.bottom);
@@ -168,7 +168,10 @@ void WXCommitMessageRows(UITableView *table) {
                 [table setContentOffset:CGPointMake(table.contentOffset.x,MAX(-table.adjustedContentInset.top,MIN(maxOffset,offset))) animated:NO];
                 [table setNeedsLayout]; WXInvalidateMessagePresentations();
             }];
-        }];
+        }]; } @catch (NSException *exception) {
+            state.updating=NO; state.dirty=NO; [state.metrics removeAllObjects];
+            WXLogException(exception,@"native message row update");
+        }
     });
 }
 

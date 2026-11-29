@@ -67,7 +67,7 @@ static id FixtureModel(unsigned long long identity,BOOL outgoing) {
     return model;
 }
 static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id model,CGFloat *height) {
-    RichTextView *rich=[RichTextView new]; rich.font=[UIFont systemFontOfSize:14]; rich.numberOfLines=0;
+    RichTextView *rich=[RichTextView new]; rich.font=[UIFont systemFontOfSize:14]; rich.numberOfLines=0; rich.userInteractionEnabled=YES;
     NSMutableAttributedString *attributed=[[NSMutableAttributedString alloc] initWithString:text attributes:@{NSFontAttributeName:rich.font}];
     NSRange link=[text rangeOfString:@"https://v.douyin.com/test/"];
     if (link.location!=NSNotFound) { [attributed addAttribute:NSLinkAttributeName value:@"https://v.douyin.com/test/" range:link]; }
@@ -94,7 +94,7 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 20; }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     CGFloat height=0;
-    return TextCell(0,table.bounds.size.width,index.row%2?@"后续富文本片段 🙂":@"原生分段 URL https://v.douyin.com/test/",self.models[index.row],&height);
+    return TextCell(0,table.bounds.size.width,index.row%2?@"看 TA 直播 🤔 👨‍👩‍👧‍👦":@"【直播分享】点击打开 👉 https://v.douyin.com/test/ 或长按复制这条消息，打开抖音",self.models[index.row],&height);
 }
 @end
 static void DrainLayout(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]]; }
@@ -249,6 +249,14 @@ void RunMessageLayoutChecks(void) {
     [tableWindow makeKeyAndVisible]; [table reloadData]; [table layoutIfNeeded]; DrainLayout();
     Require(table.visibleCells.count>0,@"real UITableView fixture has visible native cells");
     Require([table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].size.height<100,@"verified row delegate removes native fragment padding");
+    SaveSnapshot(tableWindow,@"message-regression-table-light.png");
+    NSUInteger idleCount=WXMessageRenderCount(table); DrainLayout();
+    Require(WXMessageRenderCount(table)-idleCount<6,@"idle table settles instead of continuously relaying out");
+    for (UITableViewCell *cell in table.visibleCells) {
+        RichTextView *rich=FirstRich([(ChatTableViewCell *)cell cellView]);
+        CGRect textRect=[rich convertRect:rich.bounds toView:cell];
+        Require(CGRectContainsRect(CGRectInset(cell.bounds,-0.5,-0.5),textRect),@"compaction keeps native rich-text hit bounds within its own cell");
+    }
     NSMutableSet *visibleIDs=[NSMutableSet set];
     for (UITableViewCell *cell in table.visibleCells) { NSIndexPath *index=[table indexPathForCell:cell]; if (index.row%2==1) { [visibleIDs addObject:[WXMessageModelForCell(cell) valueForKeyPath:@"messageWrap.m_n64MesSvrID"]]; } }
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"coalesced table hook renders one footer per visible message ID");
@@ -258,6 +266,10 @@ void RunMessageLayoutChecks(void) {
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"scroll replaces old entity metadata without duplicates");
     tableWindow.overrideUserInterfaceStyle=UIUserInterfaceStyleDark; [tableWindow layoutIfNeeded]; DrainLayout();
     Require(Find(table,@"wx.message.metadata").count==visibleIDs.count,@"system appearance refresh preserves singular metadata after scrolling");
+    SaveSnapshot(tableWindow,@"message-regression-table-dark.png");
+    WXSetMessageBubbleRoundedBubblesEnabled(NO); WXSetMessageBubbleInfoEnabled(NO); DrainLayout();
+    Require(fabs([table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]].size.height-100)<0.5,@"disabling layout restores original native row height");
+    WXSetMessageBubbleRoundedBubblesEnabled(YES); WXSetMessageBubbleInfoEnabled(YES);
     tableWindow.hidden=YES; window.hidden=YES;
     // Single continuous closed path, varying size, neighbor state and side.
     for (NSNumber *out in @[@NO,@YES]) { for (NSNumber *next in @[@NO,@YES]) {

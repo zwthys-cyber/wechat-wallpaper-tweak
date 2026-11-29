@@ -68,7 +68,7 @@ static void WXCellLayout(id cell,SEL selector) {
         WXNativeLayout(cell,selector);
         if (!depth) {
             @try {
-                WXApplyTelegramMessageScene(cell,WXMessageModelForCell(cell));
+                if (![cell isKindOfClass:UITableViewCell.class] || ![(UITableViewCell *)cell isEditing]) { WXApplyTelegramMessageScene(cell,WXMessageModelForCell(cell)); }
                 WXApplyMessageReadability(cell);
                 // Coalesced at the table boundary after native child layouts.
                 WXScheduleMessagePresentation(cell);

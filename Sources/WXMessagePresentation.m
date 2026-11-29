@@ -130,6 +130,7 @@ void WXRestoreMessagePresentation(id cell) {
 @property (nonatomic,strong) NSHashTable *cells;
 @property BOOL scheduled;
 @property BOOL rendering;
+@property NSUInteger renderCount;
 @end
 @implementation WXMessageHost @end
 @implementation WXMessageCanvas
@@ -274,7 +275,7 @@ static NSInteger WXStatus(WXMessageEntity *entity) {
 void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
     WXMessageHost *state=WXHost(host);
     if (state.rendering) { return; }
-    state.rendering=YES;
+    state.rendering=YES; state.renderCount++;
     @try {
         for (UITableViewCell *old in state.cells.allObjects) { WXRestoreMessagePresentation(old); }
         [state.cells removeAllObjects];
@@ -283,12 +284,16 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
         for (UIView *view in state.metadata.subviews.copy) { [view removeFromSuperview]; }
         CGSize size=[host isKindOfClass:UIScrollView.class]?((UIScrollView *)host).contentSize:host.bounds.size;
         CGRect canvas=CGRectMake(0,0,host.bounds.size.width,MAX(size.height,host.bounds.size.height));
-        state.background.frame=canvas; state.metadata.frame=canvas;
+        if (!CGRectEqualToRect(state.background.frame,canvas)) { state.background.frame=canvas; }
+        if (!CGRectEqualToRect(state.metadata.frame,canvas)) { state.metadata.frame=canvas; }
         state.background.hidden=NO; state.metadata.hidden=NO;
         UIView *nativeBackground=[host isKindOfClass:UITableView.class]?((UITableView *)host).backgroundView:nil;
-        if (nativeBackground.superview==host) { [host insertSubview:state.background aboveSubview:nativeBackground]; }
-        else { [host sendSubviewToBack:state.background]; }
-        [host bringSubviewToFront:state.metadata];
+        if (nativeBackground.superview==host) {
+            NSUInteger backgroundIndex=[host.subviews indexOfObjectIdenticalTo:nativeBackground], canvasIndex=[host.subviews indexOfObjectIdenticalTo:state.background];
+            if (canvasIndex<=backgroundIndex) { [host insertSubview:state.background aboveSubview:nativeBackground]; }
+        } else if (host.subviews.firstObject!=state.background) { [host sendSubviewToBack:state.background]; }
+        if (host.subviews.lastObject!=state.metadata) { [host bringSubviewToFront:state.metadata]; }
+        if ([host isKindOfClass:UITableView.class] && ((UITableView *)host).editing) { WXResetMessageRows((id)host); return; }
         if (!WXMessageBubbleRoundedBubblesEnabled() && [host isKindOfClass:UITableView.class]) { WXResetMessageRows((id)host); }
         if (!WXMessageBubbleRoundedBubblesEnabled() && !WXMessageBubbleInfoEnabled()) { return; }
         NSArray *sorted=[cells sortedArrayUsingComparator:^NSComparisonResult(UITableViewCell *a,UITableViewCell *b) {
@@ -520,3 +525,5 @@ void WXInstallMessagePresentationHooks(void) {
     IMP replacement=imp_implementationWithBlock(^(UITableView *table) { original(table,selector); WXMessageHost *state=objc_getAssociatedObject(table,WXHostKey); if (state && !state.rendering) { WXScheduleHost(state); } });
     WXSwizzleInstanceMethod(cls,selector,replacement,NULL);
 }
+
+NSUInteger WXMessageRenderCount(UIView *host) { WXMessageHost *state=objc_getAssociatedObject(host,WXHostKey); return state.renderCount; }

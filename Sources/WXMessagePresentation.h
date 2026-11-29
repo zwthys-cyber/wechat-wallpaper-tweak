@@ -8,3 +8,4 @@ void WXInvalidateMessagePresentations(void);
 // Synchronous entry used by the production coordinator and UIKit regressions.
 void WXRenderMessageCells(NSArray<UITableViewCell *> *cells, UIView *host);
 void WXInstallMessagePresentationHooks(void);
+NSUInteger WXMessageRenderCount(UIView *host);
