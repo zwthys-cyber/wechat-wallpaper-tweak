@@ -2,7 +2,7 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +20,9 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-path
           xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Test Telegram timestamp layout
+        run: bash scripts/test-layout.sh
 
       - name: Build dylib
         run: bash scripts/build.sh 2>&1 | tee build.log

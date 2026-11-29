@@ -3,6 +3,7 @@
 #import "WXWallpaperViews.h"
 #import "WXWallpaperGalleryViewController.h"
 #import "WXMessageBubbleHook.h"
+#import "WXTelegramChatStyle.h"
 
 static const NSInteger WXWallpaperBackgroundTag = 0x57585742; // 'WXWB'
 static const NSInteger WXSettingsButtonTag = 0x57585753;      // 'WXWS'
@@ -11,6 +12,7 @@ typedef void (*WXVoidVoidIMP)(id, SEL);
 typedef void (*WXVoidBOOLIMP)(id, SEL, BOOL);
 
 static WXVoidVoidIMP WXOriginalChatViewDidLoad = NULL;
+static WXVoidVoidIMP WXOriginalChatViewDidLayoutSubviews = NULL;
 static WXVoidBOOLIMP WXOriginalChatViewDidAppear = NULL;
 static WXVoidVoidIMP WXOriginalBackgroundViewDidLoad = NULL;
 static WXVoidBOOLIMP WXOriginalBackgroundViewDidAppear = NULL;
@@ -228,6 +230,7 @@ static void WXApplyChatBackground(UIViewController *controller) {
         return;
     }
     [WXTrackedChatControllers() addObject:controller];
+    WXApplyTelegramChatStyle(controller);
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     WXWallpaperBackgroundView *backgroundView = (WXWallpaperBackgroundView *)[controller.view viewWithTag:WXWallpaperBackgroundTag];
 
@@ -296,6 +299,17 @@ static void WXScheduleChatBackground(UIViewController *controller) {
 }
 
 #pragma mark - Chat controller hooks
+
+static void WXChatViewDidLayoutSubviews(id self, SEL _cmd) {
+    if (WXOriginalChatViewDidLayoutSubviews != NULL) {
+        WXOriginalChatViewDidLayoutSubviews(self, _cmd);
+    }
+    @try {
+        WXApplyTelegramChatStyle(self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"Telegram chat layout");
+    }
+}
 
 static void WXChatViewDidLoad(id self, SEL _cmd) {
     @try {
@@ -548,10 +562,26 @@ static void WXInstallHooks(void) {
         }];
     });
 
+    static dispatch_once_t styleObserver;
+    dispatch_once(&styleObserver, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:WXMessageBubbleSettingsDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+            for (UIViewController *controller in WXTrackedChatControllers().allObjects) {
+                WXApplyTelegramChatStyle(controller);
+                UITableView *table = (UITableView *)(WXFindTableViaKVC(controller) ?: WXFindTableInView(controller.view));
+                if ([table isKindOfClass:[UITableView class]]) {
+                    [table reloadData];
+                }
+            }
+        }];
+    });
+
     Class chatClass = NSClassFromString(@"BaseMsgContentViewController");
     if (chatClass != Nil) {
         if (WXOriginalChatViewDidLoad == NULL) {
             WXSwizzleInstanceMethod(chatClass, @selector(viewDidLoad), (IMP)WXChatViewDidLoad, (IMP *)&WXOriginalChatViewDidLoad);
+        }
+        if (WXOriginalChatViewDidLayoutSubviews == NULL) {
+            WXSwizzleInstanceMethod(chatClass, @selector(viewDidLayoutSubviews), (IMP)WXChatViewDidLayoutSubviews, (IMP *)&WXOriginalChatViewDidLayoutSubviews);
         }
         if (WXOriginalChatViewDidAppear == NULL) {
             WXSwizzleInstanceMethod(chatClass, @selector(viewDidAppear:), (IMP)WXChatViewDidAppear, (IMP *)&WXOriginalChatViewDidAppear);

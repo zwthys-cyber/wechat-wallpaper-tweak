@@ -5,6 +5,7 @@
 #import "WXWallpaperItem.h"
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
+#import "WXTelegramChatStyle.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface WXWallpaperGalleryViewController () <PHPickerViewControllerDelegate>
@@ -267,7 +268,7 @@
 
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:@"单勾 = 你发出后对方还没回复；双勾 = 之后有对方的消息（本地判断）。微信个人号不提供真实已读回执。"
+                                                                  message:@"Telegram 聊天样式：导航栏、输入栏、圆形头像、气泡与时间。单勾表示已发送；微信不提供真实已读回执。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前壁纸"
@@ -281,24 +282,14 @@
                                             handler:^(UIAlertAction *action) {
         WXSetMessageBubbleInfoEnabled(!infoEnabled);
     }]];
-    if (infoEnabled) {
-        WXMessageBubbleStatusMode mode = WXMessageBubbleStatusModeValue();
-        NSString *modeName = @"按对方回复（单/双勾）";
-        if (mode == WXMessageBubbleStatusModeDoubleCheck) {
-            modeName = @"始终双勾 ✓✓";
-        } else if (mode == WXMessageBubbleStatusModeSingleCheck) {
-            modeName = @"始终单勾 ✓";
-        } else if (mode == WXMessageBubbleStatusModeReal) {
-            modeName = @"真实发送状态";
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"状态标识：%@（点击切换）", modeName]
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *action) {
-            WXSetMessageBubbleStatusMode((WXMessageBubbleStatusMode)((mode + 1) % 4));
-        }]];
-    }
+    BOOL telegramStyle = WXTelegramChatStyleEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(telegramStyle ? @"关闭 Telegram 聊天页面样式" : @"开启 Telegram 聊天页面样式")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) {
+        WXSetTelegramChatStyleEnabled(!telegramStyle);
+    }]];
     BOOL roundedBubbles = WXMessageBubbleRoundedBubblesEnabled();
-    [sheet addAction:[UIAlertAction actionWithTitle:(roundedBubbles ? @"关闭圆角气泡（恢复微信原生）" : @"开启圆角气泡（WeChat White）")
+    [sheet addAction:[UIAlertAction actionWithTitle:(roundedBubbles ? @"关闭圆角气泡（恢复微信原生）" : @"开启 Telegram 圆角气泡")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
         WXSetMessageBubbleRoundedBubblesEnabled(!roundedBubbles);

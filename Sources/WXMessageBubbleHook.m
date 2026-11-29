@@ -1,5 +1,7 @@
 #import "WXMessageBubbleHook.h"
 #import "WXCommon.h"
+#import "WXTelegramChatStyle.h"
+#import "WXTelegramBubbleLayout.h"
 
 NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMessageBubbleSettingsDidChangeNotification";
 
@@ -26,9 +28,7 @@ static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBub
 static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
-static const void *WXNaturalFrameKey = &WXNaturalFrameKey;
-static const void *WXNaturalImgFrameKey = &WXNaturalImgFrameKey;
-static const void *WXNaturalVMKey = &WXNaturalVMKey;
+static const void *WXTimestampGeometryKey = &WXTimestampGeometryKey;
 
 static void (*WXOriginalSetViewModel)(id, SEL, id) = NULL;
 static void (*WXOriginalCellLayoutSubviews)(id, SEL) = NULL;
@@ -52,11 +52,11 @@ void WXSetMessageBubbleInfoEnabled(BOOL enabled) {
 WXMessageBubbleStatusMode WXMessageBubbleStatusModeValue(void) {
     id value = [[NSUserDefaults standardUserDefaults] objectForKey:WXMessageBubbleStatusModeKey];
     if (value == nil) {
-        return WXMessageBubbleStatusModeReplied;
+        return WXMessageBubbleStatusModeReal;
     }
     NSInteger mode = [value integerValue];
     if (mode < WXMessageBubbleStatusModeReal || mode > WXMessageBubbleStatusModeReplied) {
-        return WXMessageBubbleStatusModeReplied;
+        return WXMessageBubbleStatusModeReal;
     }
     return (WXMessageBubbleStatusMode)mode;
 }
@@ -143,6 +143,7 @@ static NSString *WXFormatTime(NSTimeInterval timestamp) {
         formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
         formatter.timeZone = [NSTimeZone localTimeZone];
     });
+    formatter.timeZone = [NSTimeZone localTimeZone];
     NSDate *date = [NSDate dateWithTimeIntervalSince1970:timestamp];
     return [formatter stringFromDate:date];
 }
@@ -210,13 +211,13 @@ static WXTimestampStyle *WXMakeTimestampStyle(id viewModel, BOOL dark) {
     if (![baseFont isKindOfClass:[UIFont class]]) {
         baseFont = [UIFont systemFontOfSize:17.0];
     }
-    CGFloat size = MAX(9.0, MIN(11.0, floor(baseFont.pointSize * 10.0 / 17.0)));
+    CGFloat size = MAX(9.0, MIN(11.0, floor(baseFont.pointSize * 11.0 / 17.0)));
     UIFont *font = [UIFont systemFontOfSize:size weight:UIFontWeightRegular];
 
     UIColor *color = nil;
     if (sender) {
-        color = dark ? [UIColor colorWithRed:0.60 green:0.78 blue:0.48 alpha:1.0]
-                     : [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0];
+        color = dark ? WXColorFromHex(@"#7DA8D3")
+                     : WXColorFromHex(@"#70A15B");
     } else {
         color = dark ? [UIColor colorWithRed:0.72 green:0.72 blue:0.76 alpha:1.0]
                      : [UIColor colorWithRed:0.55 green:0.55 blue:0.58 alpha:1.0];
@@ -295,9 +296,9 @@ static UIImage *WXBubbleImage(BOOL outgoing, BOOL dark) {
         [WXBubbleFillColor(outgoing, dark) setFill];
         [path fill];
     }];
-    CGFloat leftCap = outgoing ? 20.0 : 27.0;
-    CGFloat rightCap = outgoing ? 27.0 : 20.0;
-    UIImage *resizable = [image resizableImageWithCapInsets:UIEdgeInsetsMake(20.0, leftCap, 20.0, rightCap)
+    CGFloat leftCap = outgoing ? 24.0 : 31.0;
+    CGFloat rightCap = outgoing ? 31.0 : 24.0;
+    UIImage *resizable = [image resizableImageWithCapInsets:UIEdgeInsetsMake(24.0, leftCap, 24.0, rightCap)
                                               resizingMode:UIImageResizingModeStretch];
     [WXBubbleImageCache() setObject:resizable forKey:key];
     return resizable;
@@ -319,7 +320,7 @@ static void WXApplyRoundedBubbleStyle(UIView *cellView, UIView *bubbleView, BOOL
         return;
     }
 
-    if (!WXMessageBubbleRoundedBubblesEnabled()) {
+    if (!WXMessageBubbleRoundedBubblesEnabled() || !WXTelegramChatStyleEnabled()) {
         if (saved != nil) {
             id originalImage = saved[@"image"];
             imageView.image = [originalImage isKindOfClass:[UIImage class]] ? originalImage : nil;
@@ -394,31 +395,7 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     CGFloat tsWidth = ceil(attrRect.size.width);
     CGFloat tsHeight = ceil(attrRect.size.height);
 
-    // The bubble body is the container holding the background image; using it
-    // avoids the chat-tail asymmetry of the bg image itself.
-    UIView *bubbleBody = bubbleView.superview ?: bubbleView;
-    CGRect bubbleRect = [bubbleBody convertRect:bubbleBody.bounds toView:cellView];
-    CGRect bubbleImgRect = [bubbleView convertRect:bubbleView.bounds toView:cellView];
-
-    // Restore the natural (un-widened) frame for this message so repeated
-    // layout passes never accumulate width.
-    id naturalVM = objc_getAssociatedObject(bubbleView, WXNaturalVMKey);
-    NSValue *naturalFrameVal = objc_getAssociatedObject(bubbleView, WXNaturalFrameKey);
-    NSValue *naturalImgVal = objc_getAssociatedObject(bubbleView, WXNaturalImgFrameKey);
-    if (naturalVM != viewModel) {
-        objc_setAssociatedObject(bubbleView, WXNaturalVMKey, viewModel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(bubbleView, WXNaturalFrameKey, [NSValue valueWithCGRect:bubbleRect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(bubbleView, WXNaturalImgFrameKey, [NSValue valueWithCGRect:bubbleImgRect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (naturalFrameVal != nil && naturalImgVal != nil) {
-        bubbleRect = [naturalFrameVal CGRectValue];
-        bubbleImgRect = [naturalImgVal CGRectValue];
-        @try {
-            bubbleBody.frame = [cellView convertRect:bubbleRect toView:bubbleBody.superview];
-            bubbleView.frame = [cellView convertRect:bubbleImgRect toView:bubbleView.superview];
-        } @catch (__unused NSException *exception) {
-        }
-    }
-
+    CGRect bubbleRect = [bubbleView convertRect:bubbleView.bounds toView:cellView];
     UIView *rich = nil;
     if ([cellView respondsToSelector:@selector(getRichTextView)]) {
         id value = [(id)cellView getRichTextView];
@@ -426,100 +403,33 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
             rich = value;
         }
     }
-    if (rich == nil) {
-        rich = WXFindRichTextView(cellView);
+    rich = rich ?: WXFindRichTextView(cellView);
+    if (rich == nil || rich == bubbleView || [bubbleView isDescendantOfView:rich]) {
+        WXRemoveTimeLabel(cellView);
+        return;
     }
-
-    CGRect richRect = CGRectZero;
-    CGRect lastLineRect = CGRectZero;
-    if (rich != nil) {
-        richRect = [rich convertRect:rich.bounds toView:cellView];
-        lastLineRect = [rich convertRect:WXLastLineRect(rich) toView:cellView];
+    CGRect richRect = [rich convertRect:rich.bounds toView:cellView];
+    CGRect lastLineRect = [rich convertRect:WXLastLineRect(rich) toView:cellView];
+    WXTelegramBubbleLayout layout = WXLayoutTelegramTimestamp(bubbleRect, richRect, lastLineRect,
+                                                                CGSizeMake(tsWidth, tsHeight), cellView.bounds.size, sender);
+    if (!layout.visible) {
+        WXRemoveTimeLabel(cellView);
+        WXLogBubbleSkip(cellView, @"insufficient timestamp space", viewModel, cellView, bubbleView, 0);
+        return;
     }
-    if (CGRectIsEmpty(lastLineRect)) {
-        lastLineRect = richRect;
+    CGRect newBubble = layout.bubble;
+    CGFloat delta = -layout.textOffsetX;
+    CGFloat x = layout.timestamp.origin.x;
+    CGFloat y = layout.timestamp.origin.y;
+    NSMutableArray *geometry = [NSMutableArray array];
+    [geometry addObject:@{ @"view": bubbleView, @"frame": [NSValue valueWithCGRect:bubbleView.frame] }];
+    if (sender && delta > 0.0) {
+        [geometry addObject:@{ @"view": rich, @"frame": [NSValue valueWithCGRect:rich.frame] }];
+        CGRect shifted = CGRectOffset(richRect, -delta, 0.0);
+        rich.frame = [cellView convertRect:shifted toView:rich.superview];
     }
-    if (CGRectIsEmpty(richRect)) {
-        richRect = bubbleRect;
-    }
-
-    // Layout insets (not positional hard-coding).
-    CGFloat tsRightPad = 8.0;
-    CGFloat tsGap = 5.0;
-    CGFloat leftPad = CGRectGetMinX(richRect) - CGRectGetMinX(bubbleRect);
-    if (leftPad < 2.0 || leftPad > 40.0) {
-        leftPad = 12.0;
-    }
-    CGFloat textWidth = CGRectGetWidth(lastLineRect);
-    if (textWidth < 1.0) {
-        textWidth = CGRectGetWidth(richRect);
-    }
-
-    // Reserve a bottom-right gutter for the timestamp: widen inline when the
-    // last line has room, otherwise drop the timestamp below the last line.
-    CGFloat neededWidth = leftPad + textWidth + tsGap + tsWidth + tsRightPad;
-    // Max bubble width = available message area (cell minus avatar + gap on
-    // both sides and a safe margin), so no bubble can overflow the screen.
-    CGFloat maxBubbleWidth = CGRectGetWidth(cellView.bounds) - 2.0 * (46.0 + 9.0) - 8.0;
-    if (maxBubbleWidth < 120.0) {
-        maxBubbleWidth = 120.0;
-    }
-    BOOL fitsInline = neededWidth <= maxBubbleWidth;
-
-    CGFloat delta = 0.0;
-    if (fitsInline) {
-        delta = neededWidth - CGRectGetWidth(bubbleRect);
-        if (delta < 0.0) {
-            delta = 0.0;
-        }
-        if (CGRectGetWidth(bubbleRect) + delta > maxBubbleWidth) {
-            delta = MAX(0.0, maxBubbleWidth - CGRectGetWidth(bubbleRect));
-        }
-    }
-    if (delta > 0.0) {
-        CGRect newBubble = bubbleRect;
-        CGRect newImg = bubbleImgRect;
-        if (sender) {
-            newBubble.origin.x -= delta;
-            newBubble.size.width += delta;
-            newImg.origin.x -= delta;
-            newImg.size.width += delta;
-        } else {
-            newBubble.size.width += delta;
-            newImg.size.width += delta;
-        }
-        @try {
-            bubbleBody.frame = [cellView convertRect:newBubble toView:bubbleBody.superview];
-            bubbleView.frame = [cellView convertRect:newImg toView:bubbleView.superview];
-        } @catch (__unused NSException *exception) {
-        }
-        bubbleRect = newBubble;
-    }
-
-    // Right-aligned inside the bubble; slightly below the text baseline when
-    // inline, or on its own line below the last text line.
-    CGFloat x = CGRectGetMaxX(bubbleRect) - tsRightPad - tsWidth;
-    CGFloat y;
-    if (fitsInline) {
-        y = CGRectGetMinY(lastLineRect) + (CGRectGetHeight(lastLineRect) - tsHeight) * 0.5 + 2.0;
-    } else {
-        y = CGRectGetMaxY(lastLineRect) + 2.0;
-    }
-
-    // Keep it inside the bubble.
-    CGFloat minX = CGRectGetMinX(bubbleRect) + 2.0;
-    CGFloat maxX = CGRectGetMaxX(bubbleRect) - 2.0 - tsWidth;
-    CGFloat minY = CGRectGetMinY(bubbleRect) + 1.0;
-    CGFloat maxY = CGRectGetMaxY(bubbleRect) - 1.0 - tsHeight;
-    if (maxX < minX) {
-        maxX = minX;
-    }
-    if (maxY < minY) {
-        maxY = minY;
-    }
-    x = MAX(minX, MIN(x, maxX));
-    y = MAX(minY, MIN(y, maxY));
-
+    objc_setAssociatedObject(cellView, WXTimestampGeometryKey, geometry, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    bubbleView.frame = [cellView convertRect:newBubble toView:bubbleView.superview];
     UILabel *label = (UILabel *)[cellView viewWithTag:WXTimeLabelTag];
     if (label == nil) {
         label = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -534,7 +444,7 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
     }
     label.attributedText = attr;
     label.hidden = NO;
-    label.frame = CGRectMake(x, y, tsWidth + 6.0, tsHeight + 6.0);
+    label.frame = CGRectMake(x, y, tsWidth, tsHeight);
     [cellView bringSubviewToFront:label];
 
     if (WXMessageBubbleDebugLogCount < 8) {
@@ -588,6 +498,9 @@ static void WXUpdateTimeLabelForCell(id cell) {
     }
     UIView *cellView = (UIView *)cellViewObject;
 
+    BOOL cellSender = [viewModel respondsToSelector:@selector(isSender)] && [viewModel isSender];
+    WXApplyTelegramCellStyle(cellView, cellSender);
+
     // Only restyle plain text bubbles. Cards (mini program, transfer, red
     // packet, image, voice, file, link, location, contact, sticker) must keep
     // WeChat's native size, layout and interaction.
@@ -615,7 +528,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
     }
     WXApplyRoundedBubbleStyle(cellView, bubbleView, sender);
 
-    if (!WXMessageBubbleInfoEnabled()) {
+    if (!WXMessageBubbleInfoEnabled() || !WXTelegramChatStyleEnabled()) {
         WXRemoveTimeLabel(cellView);
         return;
     }
@@ -632,7 +545,21 @@ static void WXUpdateTimeLabelForCell(id cell) {
 
 #pragma mark - Swizzles
 
+static void WXRestoreTimestampGeometry(id cell) {
+    if (![cell respondsToSelector:@selector(cellView)]) {
+        return;
+    }
+    id cellView = [cell cellView];
+    NSArray *geometry = objc_getAssociatedObject(cellView, WXTimestampGeometryKey);
+    for (NSDictionary *entry in geometry) {
+        UIView *view = entry[@"view"];
+        view.frame = [entry[@"frame"] CGRectValue];
+    }
+    objc_setAssociatedObject(cellView, WXTimestampGeometryKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
+    WXRestoreTimestampGeometry(self);
     @try {
         if (WXOriginalSetViewModel != NULL) {
             WXOriginalSetViewModel(self, _cmd, viewModel);
@@ -647,6 +574,7 @@ static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
 }
 
 static void WXCellLayoutSubviews(id self, SEL _cmd) {
+    WXRestoreTimestampGeometry(self);
     @try {
         if (WXOriginalCellLayoutSubviews != NULL) {
             WXOriginalCellLayoutSubviews(self, _cmd);
