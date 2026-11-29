@@ -1,3 +1,4 @@
+#import "WXMessageTypography.h"
 #import <UIKit/UIKit.h>
 #import "WXCommon.h"
 #import "WXTelegramScene.h"
@@ -49,10 +50,31 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 @interface ChatTimeCellView : UIView @end
 @implementation ChatTimeCellView @end
 
+@interface MMInputMsgReferView : UIView @end
+@implementation MMInputMsgReferView @end
+@interface TextMessageViewModel : NSObject
+- (UIFont *)contentTextFont;
+@end
+@implementation TextMessageViewModel
+- (UIFont *)contentTextFont { return [UIFont systemFontOfSize:17 weight:UIFontWeightMedium]; }
+@end
+
 static void Check(BOOL condition, const char *message) {
     if (!condition) { fprintf(stderr, "FAIL: %s\n", message); exit(1); }
 }
 static void RunSceneChecks(void) {
+    WXSetTelegramSceneEnabled(YES);
+    TextMessageViewModel *fontModel = [TextMessageViewModel new];
+    UIFont *nativeFont = [fontModel contentTextFont];
+    WXSetMessageFontSize(14);
+    WXInstallMessageTypography();
+    Check([fontModel contentTextFont].pointSize == 14, "small font enters native measurement");
+    Check([[fontModel contentTextFont].familyName isEqual:nativeFont.familyName], "native font face is preserved");
+    Check([[fontModel contentTextFont].fontDescriptor objectForKey:UIFontDescriptorTraitsAttribute] != nil, "font traits are retained");
+    WXSetMessageFontSize(0);
+    Check([fontModel contentTextFont].pointSize == 17, "follow WeChat restores native size");
+    WXSetMessageFontSize(14); WXSetTelegramSceneEnabled(NO);
+    Check([fontModel contentTextFont].pointSize == 17, "scene disable restores native size");
     WXSetTelegramSceneEnabled(YES);
     TextMessageCellView *root = [[TextMessageCellView alloc] initWithFrame:CGRectMake(0, 0, 430, 57)];
     UIView *body = [[UIView alloc] initWithFrame:CGRectMake(64, 5, 117, 40)];
@@ -67,6 +89,12 @@ static void RunSceneChecks(void) {
     SceneModel *model = [SceneModel new]; cell.viewModel = model;
     model.messageWrap = [SceneMessage new];
     model.messageWrap.m_nsFromUsr = @"peer"; model.messageWrap.m_nsToUsr = @"self";
+    MMInputMsgReferView *quote = [[MMInputMsgReferView alloc] initWithFrame:CGRectMake(64, 49, 145, 32)];
+    UIColor *nativeQuoteColor = [UIColor orangeColor]; quote.backgroundColor = nativeQuoteColor;
+    [root addSubview:quote];
+    UILabel *quoteText = [[UILabel alloc] initWithFrame:CGRectMake(12, 8, 121, 16)];
+    quoteText.font = [UIFont systemFontOfSize:14]; quoteText.text = @"Quote fixture"; [quote addSubview:quoteText];
+    CGRect originalQuote = quote.frame;
     CGRect originalBody = body.frame, originalImage = root.bubble.frame;
     Check(WXApplyTelegramMessageScene(cell, model), "personal text scene applies");
     Check(avatar.hidden && body.frame.origin.x == 12, "incoming message reaches left gutter");
@@ -76,8 +104,14 @@ static void RunSceneChecks(void) {
     Check(WXRestoreTelegramMessageScene(cell), "scene state restores before reuse");
     Check(CGRectEqualToRect(body.frame, originalBody) && CGRectEqualToRect(root.bubble.frame, originalImage), "native geometry restores");
     Check(!avatar.hidden, "avatar restores");
+    Check(CGRectEqualToRect(quote.frame, originalQuote) && [quote.backgroundColor isEqual:nativeQuoteColor], "quote native geometry and color restore");
     model.isSender = YES;
     Check(WXApplyTelegramMessageScene(cell, model) && CGRectGetMaxX(body.frame) == 418, "outgoing edge stays anchored");
+    Check(CGRectGetMaxX(quote.frame) == 418 && quote.frame.origin.y == 49, "outgoing quote follows bubble edge without changing height");
+    WXApplyMessageReadability(cell);
+    Check(quoteText.font.pointSize == 12, "quote uses compact font");
+    WXRestoreMessageReadability(cell);
+    Check(quoteText.font.pointSize == 14, "quote font restores for reuse");
     WXRestoreTelegramMessageScene(cell);
     model.messageWrap.m_nsToUsr = @"group@chatroom";
     Check(!WXApplyTelegramMessageScene(cell, model) && !avatar.hidden, "group avatars remain native");
@@ -123,12 +157,13 @@ static void RunSceneChecks(void) {
     WXSetTelegramSceneEnabled(YES); WXSetMessageReadabilityEnabled(YES);
     ChatTimeCellView *dateRoot = [[ChatTimeCellView alloc] initWithFrame:CGRectMake(0, 0, 430, 43)];
     UILabel *date = [[UILabel alloc] initWithFrame:CGRectMake(10, 10, 410, 20)];
-    date.text = @"2025年2月6日"; date.textAlignment = NSTextAlignmentCenter;
+    date.text = @"2025年2月6日 21:12"; date.textAlignment = NSTextAlignmentCenter;
     date.textColor = [UIColor darkGrayColor]; [dateRoot addSubview:date];
     SceneCell *dateCell = [SceneCell new]; dateCell.cellView = dateRoot;
     WXApplyMessageReadability(dateCell);
     Check(dateRoot.subviews.count == 2, "date backdrop is added without changing native label frame");
     UILabel *capsule = (UILabel *)dateRoot.subviews.lastObject;
+    Check([capsule.text isEqualToString:@"2025年2月6日"], "date capsule omits redundant trailing clock");
     Check(capsule != date && !capsule.userInteractionEnabled && capsule.bounds.size.width < 410, "date capsule follows measured text");
     Check(fabs(capsule.center.y - CGRectGetMidY(dateRoot.bounds)) < 0.1, "date text and background share the same centered label");
     [dateRoot setNeedsLayout]; [dateRoot layoutIfNeeded];

@@ -1,3 +1,4 @@
+#import "WXMessageTypography.h"
 #import "WXMessageReadability.h"
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
@@ -78,7 +79,7 @@ static BOOL WXIsQuoteView(UIView *view) {
     NSString *name = NSStringFromClass(view.class).lowercaseString;
     NSArray *parts = @[@"refermessageview", @"refermsgview", @"refercontentview",
                        @"quotemessageview", @"quotecontentview", @"quotedmessageview",
-                       @"replycontentview"];
+                       @"replycontentview", @"mminputmsgreferview"];
     for (NSString *part in parts) {
         if ([name containsString:part]) {
             return YES;
@@ -117,8 +118,7 @@ static void WXRestoreDateOverlay(UIView *root) {
 }
 static BOOL WXUpdateDateOverlay(UIView *root) {
     WXRestoreDateOverlay(root);
-    WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
-    if (!WXTelegramSceneEnabled() || !WXMessageReadabilityEnabled() || !config.enabled || config.image == nil) {
+    if (!WXTelegramSceneEnabled() || !WXMessageReadabilityEnabled()) {
         return NO;
     }
     NSMutableArray<UILabel *> *labels = [NSMutableArray array];
@@ -149,7 +149,11 @@ static BOOL WXUpdateDateOverlay(UIView *root) {
         objc_setAssociatedObject(root, WXDateBackdropKey, capsule, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [root addSubview:capsule];
     }
-    capsule.text = text;
+    // Native time rows repeat the hour already shown inside each bubble.
+    // Strip only a trailing clock, retaining localized calendar/day wording.
+    NSRegularExpression *clock = [NSRegularExpression regularExpressionWithPattern:@"\\s+\\d{1,2}:\\d{2}(?::\\d{2})?$" options:0 error:NULL];
+    NSString *dateText = [clock stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
+    capsule.text = dateText.length > 0 ? dateText : text;
     CGSize size = [capsule sizeThatFits:CGSizeMake(root.bounds.size.width - 24.0, CGFLOAT_MAX)];
     size.width = MIN(root.bounds.size.width - 16.0, ceil(size.width) + 16.0);
     size.height = MIN(root.bounds.size.height, ceil(capsule.font.lineHeight) + 8.0);
@@ -203,8 +207,11 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
             break;
         }
     }
-    UIColor *foreground = [UIColor whiteColor];
-    UIColor *shadowColor = [UIColor colorWithWhite:0.0 alpha:0.85];
+    UIColor *foreground = role == WXReadabilityRoleQuote ? [UIColor labelColor] : [UIColor whiteColor];
+    BOOL quote = role == WXReadabilityRoleQuote;
+    UIColor *shadowColor = quote ? [UIColor clearColor] : [UIColor colorWithWhite:0.0 alpha:0.85];
+    CGFloat quoteSize = WXMessageFontSize() == 0.0 ? label.font.pointSize : MAX(12.0, WXMessageFontSize() - 2.0);
+    if (quote) { label.font = [UIFont fontWithDescriptor:label.font.fontDescriptor size:MIN(label.font.pointSize, quoteSize)]; }
     NSAttributedString *original = label.attributedText;
     if (original.length > 0) {
         NSMutableAttributedString *styled = [original mutableCopy];
@@ -221,6 +228,10 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
         // Preserve explicit link colors and all non-color attributes in
         // system and quote messages, including fonts and attachments.
         [original enumerateAttributesInRange:NSMakeRange(0, original.length) options:0 usingBlock:^(NSDictionary *attributes, NSRange range, BOOL *stop) {
+            UIFont *runFont = attributes[NSFontAttributeName];
+            if (quote && [runFont isKindOfClass:[UIFont class]]) {
+                [styled addAttribute:NSFontAttributeName value:[UIFont fontWithDescriptor:runFont.fontDescriptor size:MIN(runFont.pointSize, quoteSize)] range:range];
+            }
             if (attributes[NSLinkAttributeName] == nil) {
                 [styled addAttribute:NSForegroundColorAttributeName value:foreground range:range];
             }
@@ -239,7 +250,7 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
 
 }
 
-static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRole inheritedRole, BOOL enabled, NSUInteger depth) {
+static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRole inheritedRole, BOOL enabled, BOOL applyQuotes, NSUInteger depth) {
     if (view == nil || depth > 12 || view.tag == WXDateCapsuleTag) {
         return 0;
     }
@@ -253,13 +264,14 @@ static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRo
     if ([view isKindOfClass:[UILabel class]]) {
         UILabel *label = (UILabel *)view;
         WXRestoreLabel(label);
-        if (enabled && role != WXReadabilityRoleNone) {
+        BOOL quoteEnabled = applyQuotes && role == WXReadabilityRoleQuote && WXMessageReadabilityEnabled() && WXTelegramSceneEnabled();
+        if ((enabled && role != WXReadabilityRoleNone) || quoteEnabled) {
             WXStyleReadableLabel(label, role);
             matchedLabels++;
         }
     }
     for (UIView *child in view.subviews) {
-        matchedLabels += WXVisitReadability(child, root, role, enabled, depth + 1);
+        matchedLabels += WXVisitReadability(child, root, role, enabled, applyQuotes, depth + 1);
     }
     return matchedLabels;
 }
@@ -313,7 +325,7 @@ void WXApplyMessageReadability(id cell) {
             return;
         }
     }
-    NSUInteger matched = WXVisitReadability(root, root, WXReadabilityRoleNone, enabled, 0);
+    NSUInteger matched = WXVisitReadability(root, root, WXReadabilityRoleNone, enabled, YES, 0);
     if (enabled && root != nil) {
         WXLogReadabilityTree(root);
         static NSMutableSet<NSString *> *loggedClasses;
@@ -333,5 +345,5 @@ void WXRestoreMessageReadability(id cell) {
     if (WXIsDateRoot(root)) {
         WXRestoreDateOverlay(root);
     }
-    WXVisitReadability(root, root, WXReadabilityRoleNone, NO, 0);
+    WXVisitReadability(root, root, WXReadabilityRoleNone, NO, NO, 0);
 }

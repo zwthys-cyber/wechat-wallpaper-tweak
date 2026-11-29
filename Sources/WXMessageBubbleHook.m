@@ -1,3 +1,4 @@
+#import "WXMessageTypography.h"
 #import "WXMessageBubbleHook.h"
 #import "WXCommon.h"
 #import "WXMessageReadability.h"
@@ -728,6 +729,7 @@ void WXRefreshMessageBubbleLabels(void) {
 #pragma mark - Install
 
 void WXInstallMessageBubbleHooks(void) {
+    WXInstallMessageTypography();
     static BOOL installed = NO;
     static dispatch_once_t observerOnce;
     if (installed) {

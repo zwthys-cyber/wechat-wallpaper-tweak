@@ -114,6 +114,29 @@ BOOL WXApplyTelegramMessageScene(id cell, id suppliedModel) {
         WXRememberSceneProperty(root, child, @"frame");
     }
     WXSetSceneProperty(root, body, @"frame", [NSValue valueWithCGRect:frame]);
+    Class quoteClass = NSClassFromString(@"MMInputMsgReferView");
+    for (UIView *view in root.subviews) {
+        if (quoteClass != Nil && [view isKindOfClass:quoteClass] && !view.hidden) {
+            CGRect quoteFrame = view.frame;
+            quoteFrame.origin.x = outgoing ? CGRectGetMaxX(frame) - quoteFrame.size.width : frame.origin.x;
+            if (quoteFrame.origin.x < 4.0 || CGRectGetMaxX(quoteFrame) > root.bounds.size.width - 4.0) {
+                continue;
+            }
+            WXSetSceneProperty(root, view, @"frame", [NSValue valueWithCGRect:quoteFrame]);
+            BOOL dark = root.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+            UIColor *fill = dark ? WXColorFromHex(@"#202A30") : WXColorFromHex(@"#EBF0EB");
+            WXSetSceneProperty(root, view, @"backgroundColor", fill);
+            WXSetSceneProperty(root, view, @"layer.cornerRadius", @8.0);
+            WXSetSceneProperty(root, view, @"clipsToBounds", @YES);
+            // The device logs show two full-size plain UIView background layers.
+            // Clear only those decorations, leaving RichTextView and gestures.
+            for (UIView *decoration in view.subviews) {
+                if (decoration.class == [UIView class] && CGRectEqualToRect(decoration.frame, view.bounds)) {
+                    WXSetSceneProperty(root, decoration, @"backgroundColor", [UIColor clearColor]);
+                }
+            }
+        }
+    }
     Class avatarClass = NSClassFromString(@"MMHeadImageView");
     for (UIView *view in root.subviews) {
         if (avatarClass != Nil && [view isKindOfClass:avatarClass]) {

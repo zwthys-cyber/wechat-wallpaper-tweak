@@ -8,7 +8,7 @@ xcrun --sdk iphonesimulator clang -arch "$(uname -m)" -mios-simulator-version-mi
   -isysroot "$SDK" -fobjc-arc -fblocks -I "$ROOT/Sources" \
   -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework CoreImage \
   "$ROOT/Tests/SceneSmokeTests.m" "$ROOT/Sources/WXCommon.m" \
-  "$ROOT/Sources/WXTelegramScene.m" "$ROOT/Sources/WXMessageReadability.m" -o "$APP/WXSceneChecks"
+  "$ROOT/Sources/WXMessageTypography.m" "$ROOT/Sources/WXTelegramScene.m" "$ROOT/Sources/WXMessageReadability.m" -o "$APP/WXSceneChecks"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

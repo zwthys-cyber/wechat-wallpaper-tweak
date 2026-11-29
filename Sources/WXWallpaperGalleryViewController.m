@@ -1,3 +1,4 @@
+#import "WXMessageTypography.h"
 #import "WXWallpaperGalleryViewController.h"
 #import "WXColorPickerViewController.h"
 #import "WXWallpaperPreviewViewController.h"
@@ -267,6 +268,19 @@
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (void)showMessageFontMenu {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"消息字号" message:@"14 pt 为默认小字号。修改后重新进入聊天生效。" preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *size in @[@14, @15, @16, @17, @0]) {
+        NSString *title = size.doubleValue == 0 ? @"跟随微信" : [NSString stringWithFormat:@"%@ pt%@", size, size.intValue == 14 ? @"（默认）" : @""];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            WXSetMessageFontSize(size.doubleValue);
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
                                                                   message:@"单勾 = 你发出后对方还没回复；双勾 = 之后有对方的消息（本地判断）。微信个人号不提供真实已读回执。"
@@ -282,6 +296,11 @@
                                               style:UIAlertActionStyleDefault
                                             handler:^(__unused UIAlertAction *action) {
         WXSetTelegramSceneEnabled(!scene);
+    }]];
+    CGFloat messageSize = WXMessageFontSize();
+    NSString *sizeTitle = messageSize == 0 ? @"消息字号：跟随微信" : [NSString stringWithFormat:@"消息字号：%.0f pt", messageSize];
+    [sheet addAction:[UIAlertAction actionWithTitle:sizeTitle style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf showMessageFontMenu];
     }]];
     BOOL readability = WXMessageReadabilityEnabled();
     [sheet addAction:[UIAlertAction actionWithTitle:(readability ? @"关闭壁纸文字增强" : @"开启壁纸文字增强")
