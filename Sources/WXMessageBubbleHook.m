@@ -198,6 +198,10 @@ static NSString *WXStatusText(id viewModel, BOOL sender, BOOL replied) {
     }
 }
 
+static NSString *WXConversationKeyForMessage(id message, BOOL sender);
+static NSTimeInterval WXLatestIncomingForKey(NSString *key);
+static void WXNoteIncomingForKey(NSString *key, NSTimeInterval timestamp);
+
 static NSString *WXTimeSuffixForViewModel(id viewModel,
                                           NSString **timeOut,
                                           NSString **statusOut,
