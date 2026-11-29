@@ -1,0 +1,160 @@
+#import "WXMessageReadability.h"
+#import "WXCommon.h"
+#import "WXMessageBubbleHook.h"
+#import "WXWallpaperConfig.h"
+
+static NSString * const WXReadabilityKey = @"WXChatWallpaper.messageReadability";
+static const void *WXReadabilityStateKey = &WXReadabilityStateKey;
+
+typedef NS_ENUM(NSInteger, WXReadabilityRole) {
+    WXReadabilityRoleNone,
+    WXReadabilityRoleService,
+    WXReadabilityRoleQuote,
+};
+
+BOOL WXMessageReadabilityEnabled(void) {
+    id value = [[NSUserDefaults standardUserDefaults] objectForKey:WXReadabilityKey];
+    return value == nil || [value boolValue];
+}
+
+void WXSetMessageReadabilityEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:WXReadabilityKey];
+    [[NSNotificationCenter defaultCenter] postNotificationName:WXMessageBubbleSettingsDidChangeNotification object:nil];
+}
+
+static UIView *WXReadabilityCellView(id cell) {
+    SEL selector = NSSelectorFromString(@"cellView");
+    if (![cell respondsToSelector:selector]) {
+        return nil;
+    }
+    id view = ((id (*)(id, SEL))objc_msgSend)(cell, selector);
+    return [view isKindOfClass:[UIView class]] ? view : nil;
+}
+
+static void WXRestoreLabel(UILabel *label) {
+    NSDictionary *state = objc_getAssociatedObject(label, WXReadabilityStateKey);
+    if (state == nil) {
+        return;
+    }
+    NSAttributedString *applied = state[@"applied"];
+    // Native content may have changed during reuse. Restore attributed runs
+    // only when the label still contains the exact output we applied.
+    if (applied != nil && [label.attributedText isEqualToAttributedString:applied]) {
+        id original = state[@"attributed"];
+        label.attributedText = original == [NSNull null] ? nil : original;
+    }
+    label.textColor = state[@"color"];
+    id shadow = state[@"shadow"];
+    label.shadowColor = shadow == [NSNull null] ? nil : shadow;
+    label.shadowOffset = [state[@"offset"] CGSizeValue];
+    objc_setAssociatedObject(label, WXReadabilityStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static BOOL WXIsServiceView(UIView *view) {
+    NSArray *names = @[@"TimeMessageCellView", @"ChatTimeCellView", @"TimeCellView",
+                       @"MessageTimeCellView", @"SysMessageCellView", @"SystemMessageCellView",
+                       @"SysMsgCellView", @"ChatSysMessageCellView", @"PatMessageCellView"];
+    for (NSString *name in names) {
+        Class cls = NSClassFromString(name);
+        if (cls != Nil && [view isKindOfClass:cls]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static BOOL WXIsQuoteView(UIView *view) {
+    NSString *name = NSStringFromClass(view.class).lowercaseString;
+    NSArray *parts = @[@"refermessageview", @"refermsgview", @"refercontentview",
+                       @"quotemessageview", @"quotecontentview", @"quotedmessageview",
+                       @"replycontentview"];
+    for (NSString *part in parts) {
+        if ([name containsString:part]) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
+    if (label.hidden || label.alpha < 0.01 || label.text.length == 0) {
+        return;
+    }
+    NSMutableDictionary *state = [@{ @"color": label.textColor ?: [UIColor blackColor],
+                                     @"shadow": label.shadowColor ?: [NSNull null],
+                                     @"offset": [NSValue valueWithCGSize:label.shadowOffset],
+                                     @"attributed": label.attributedText ?: [NSNull null] } mutableCopy];
+    UIColor *foreground = [UIColor whiteColor];
+    UIColor *shadowColor = [UIColor colorWithWhite:0.0 alpha:0.85];
+    NSAttributedString *original = label.attributedText;
+    if (original.length > 0) {
+        NSMutableAttributedString *styled = [original mutableCopy];
+        NSShadow *shadow = [[NSShadow alloc] init];
+        shadow.shadowColor = shadowColor;
+        shadow.shadowOffset = CGSizeMake(0.0, 1.0);
+        shadow.shadowBlurRadius = 2.0;
+        [styled addAttribute:NSShadowAttributeName value:shadow range:NSMakeRange(0, styled.length)];
+        // Preserve explicit link colors and all non-color attributes in
+        // system and quote messages, including fonts and attachments.
+        [original enumerateAttributesInRange:NSMakeRange(0, original.length) options:0 usingBlock:^(NSDictionary *attributes, NSRange range, BOOL *stop) {
+            if (attributes[NSLinkAttributeName] == nil) {
+                [styled addAttribute:NSForegroundColorAttributeName value:foreground range:range];
+            }
+        }];
+        state[@"applied"] = [styled copy];
+        label.attributedText = styled;
+    } else {
+        label.textColor = foreground;
+        label.shadowColor = shadowColor;
+        label.shadowOffset = CGSizeMake(0.0, 1.0);
+    }
+    objc_setAssociatedObject(label, WXReadabilityStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRole inheritedRole, BOOL enabled, NSUInteger depth) {
+    if (view == nil || depth > 12) {
+        return 0;
+    }
+    NSUInteger matchedLabels = 0;
+    WXReadabilityRole role = inheritedRole;
+    if (WXIsServiceView(view)) {
+        role = WXReadabilityRoleService;
+    } else if (view != root && WXIsQuoteView(view)) {
+        role = WXReadabilityRoleQuote;
+    }
+    if ([view isKindOfClass:[UILabel class]]) {
+        UILabel *label = (UILabel *)view;
+        WXRestoreLabel(label);
+        if (enabled && role != WXReadabilityRoleNone) {
+            WXStyleReadableLabel(label, role);
+            matchedLabels++;
+        }
+    }
+    for (UIView *child in view.subviews) {
+        matchedLabels += WXVisitReadability(child, root, role, enabled, depth + 1);
+    }
+    return matchedLabels;
+}
+
+void WXApplyMessageReadability(id cell) {
+    UIView *root = WXReadabilityCellView(cell);
+    WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
+    BOOL enabled = WXMessageReadabilityEnabled() && config.enabled && config.image != nil;
+    NSUInteger matched = WXVisitReadability(root, root, WXReadabilityRoleNone, enabled, 0);
+    if (enabled && root != nil) {
+        static NSMutableSet<NSString *> *loggedClasses;
+        if (loggedClasses == nil) {
+            loggedClasses = [NSMutableSet set];
+        }
+        NSString *name = NSStringFromClass(root.class);
+        if (loggedClasses.count < 40 && ![loggedClasses containsObject:name]) {
+            [loggedClasses addObject:name];
+            WXLog(@"壁纸文字增强: cellView=%@ matchedLabels=%lu (class/metrics only)", name, (unsigned long)matched);
+        }
+    }
+}
+
+void WXRestoreMessageReadability(id cell) {
+    UIView *root = WXReadabilityCellView(cell);
+    WXVisitReadability(root, root, WXReadabilityRoleNone, NO, 0);
+}

@@ -5,6 +5,7 @@
 #import "WXWallpaperItem.h"
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
+#import "WXMessageReadability.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface WXWallpaperGalleryViewController () <PHPickerViewControllerDelegate>
@@ -274,6 +275,12 @@
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
         [weakSelf confirmClear];
+    }]];
+    BOOL readability = WXMessageReadabilityEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(readability ? @"关闭壁纸文字增强" : @"开启壁纸文字增强")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) {
+        WXSetMessageReadabilityEnabled(!readability);
     }]];
     BOOL infoEnabled = WXMessageBubbleInfoEnabled();
     [sheet addAction:[UIAlertAction actionWithTitle:(infoEnabled ? @"关闭气泡内时间/状态" : @"开启气泡内时间/状态")

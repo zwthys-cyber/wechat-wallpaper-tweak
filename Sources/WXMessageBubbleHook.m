@@ -1,5 +1,6 @@
 #import "WXMessageBubbleHook.h"
 #import "WXCommon.h"
+#import "WXMessageReadability.h"
 
 NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMessageBubbleSettingsDidChangeNotification";
 
@@ -634,6 +635,11 @@ static void WXUpdateTimeLabelForCell(id cell) {
 
 static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
     @try {
+        WXRestoreMessageReadability(self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"restore message readability before reuse");
+    }
+    @try {
         if (WXOriginalSetViewModel != NULL) {
             WXOriginalSetViewModel(self, _cmd, viewModel);
         }
@@ -648,11 +654,21 @@ static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
 
 static void WXCellLayoutSubviews(id self, SEL _cmd) {
     @try {
+        WXRestoreMessageReadability(self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"restore message readability before layout");
+    }
+    @try {
         if (WXOriginalCellLayoutSubviews != NULL) {
             WXOriginalCellLayoutSubviews(self, _cmd);
         }
     } @catch (NSException *exception) {
         WXLogException(exception, @"ChatTableViewCell layoutSubviews original");
+    }
+    @try {
+        WXApplyMessageReadability(self);
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"apply message readability");
     }
     @try {
         WXUpdateTimeLabelForCell(self);
@@ -705,6 +721,9 @@ void WXInstallMessageBubbleHooks(void) {
             WXRefreshMessageBubbleLabels();
         }];
     });
+    [[NSNotificationCenter defaultCenter] addObserverForName:WXWallpaperConfigDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+        WXRefreshMessageBubbleLabels();
+    }];
     WXLog(@"ChatTableViewCell hooks: setViewModel=%d layoutSubviews=%d infoEnabled=%d statusMode=%ld rounded=%d",
           WXOriginalSetViewModel != NULL, WXOriginalCellLayoutSubviews != NULL,
           WXMessageBubbleInfoEnabled(), (long)WXMessageBubbleStatusModeValue(), WXMessageBubbleRoundedBubblesEnabled());
