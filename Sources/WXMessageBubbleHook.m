@@ -38,6 +38,8 @@ static const BOOL WXUseTextTimeLayout = YES;
 - (void)setEndOfContent:(BOOL)end;
 - (void)setBUserInteractionEnabled:(BOOL)enabled;
 - (void)setIsSelectable:(BOOL)selectable;
+- (void)setFrame:(CGRect)frame;
+- (void)setDrawFrame:(CGRect)frame;
 @end
 
 @protocol WXRichTextViewShim <NSObject>
