@@ -309,9 +309,6 @@
 @implementation WXPreviewBubbleView {
     CGFloat _bubbleWidth;
     CGFloat _bubbleHeight;
-    CGSize _previewTextSize;
-    CGSize _previewTimeSize;
-    BOOL _previewInlineTime;
 }
 
 - (instancetype)initWithText:(NSString *)text time:(NSString *)time outgoing:(BOOL)outgoing {
@@ -326,12 +323,12 @@
         _textLabel.text = text;
         _textLabel.numberOfLines = 0;
         _textLabel.font = [UIFont systemFontOfSize:13.0];
-        _textLabel.textColor = [UIColor labelColor];
+        _textLabel.textColor = [UIColor blackColor];
         [self addSubview:_textLabel];
 
         _timeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
         _timeLabel.text = outgoing ? [time stringByAppendingString:@" ✓"] : time;
-        _timeLabel.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
+        _timeLabel.font = [UIFont systemFontOfSize:10.0 weight:UIFontWeightRegular];
         _timeLabel.textColor = outgoing ? [UIColor colorWithRed:0.32 green:0.55 blue:0.24 alpha:1.0] : [UIColor colorWithWhite:0.55 alpha:1.0];
         _timeLabel.textAlignment = NSTextAlignmentRight;
         [self addSubview:_timeLabel];
@@ -346,17 +343,8 @@
     CGSize textSize = [self.textLabel sizeThatFits:CGSizeMake(maxTextWidth, CGFLOAT_MAX)];
     textSize.width = ceil(MIN(maxTextWidth, textSize.width));
     textSize.height = ceil(textSize.height);
-    _previewTextSize = textSize;
-    _previewTimeSize = [self.timeLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
-    _previewTimeSize.width = ceil(_previewTimeSize.width);
-    _previewTimeSize.height = ceil(_previewTimeSize.height);
-    _previewInlineTime = textSize.height < self.textLabel.font.lineHeight * 1.5 &&
-                         textSize.width + _previewTimeSize.width + 5.0 <= maxTextWidth;
-    _bubbleWidth = MAX(textSize.width, _previewTimeSize.width) + 26.0;
-    if (_previewInlineTime) {
-        _bubbleWidth = textSize.width + _previewTimeSize.width + 31.0;
-    }
-    _bubbleHeight = textSize.height + 16.0 + (_previewInlineTime ? 0.0 : _previewTimeSize.height + 3.0);
+    _bubbleWidth = textSize.width + 24.0;
+    _bubbleHeight = textSize.height + 26.0;
     self.bounds = CGRectMake(0.0, 0.0, _bubbleWidth + 8.0, _bubbleHeight + 2.0);
     [self setNeedsLayout];
     [self setNeedsDisplay];
@@ -365,20 +353,9 @@
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat bodyX = self.isOutgoing ? 0.0 : 8.0;
-    self.textLabel.frame = CGRectMake(bodyX + 12.0, 7.0, _previewTextSize.width, _previewTextSize.height);
-    CGFloat timeY = _previewInlineTime ? 7.0 + MAX(0.0, _previewTextSize.height - _previewTimeSize.height + 2.0)
-                                       : CGRectGetMaxY(self.textLabel.frame) + 3.0;
-    self.timeLabel.frame = CGRectMake(bodyX + _bubbleWidth - 14.0 - _previewTimeSize.width,
-                                     timeY, _previewTimeSize.width, _previewTimeSize.height);
-    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
-    self.timeLabel.textColor = self.isOutgoing ? WXColorFromHex(dark ? @"#7DA8D3" : @"#70A15B")
-                                              : [UIColor secondaryLabelColor];
-}
-
-- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    [self setNeedsLayout];
-    [self setNeedsDisplay];
+    CGFloat bodyWidth = _bubbleWidth;
+    self.textLabel.frame = CGRectMake(bodyX + 12.0, 7.0, bodyWidth - 24.0, _bubbleHeight - 24.0);
+    self.timeLabel.frame = CGRectMake(bodyX + bodyWidth - 70.0, _bubbleHeight - 18.0, 58.0, 12.0);
 }
 
 - (void)drawRect:(CGRect)rect {

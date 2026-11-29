@@ -1,9 +1,20 @@
 # WXChatWallpaper
 
-为 **WeChat 8.0.80（com.tencent.xin）** 适配 Regram / Telegram 风格聊天页面：导航栏、输入框、圆形头像、文字气泡及气泡内时间，并支持纯色 / 渐变 / 相册壁纸、模糊及动态效果。
+为 **WeChat 8.0.80（com.tencent.xin）** 移植 Regram / Telegram 风格的聊天壁纸：纯色 / 渐变 / 相册图片，带 **模糊** 与 **动态效果（倾斜视差）**，可一键应用到所有聊天。
 
 > 本仓库不包含微信 IPA，也不修改微信本体，只产出一个可被 TrollFools 注入的 `WXChatWallpaper.dylib`。
 > 仅用于已安装 TrollStore 的越权环境 / 自用研究。
+
+## 0.5.1 显示回归修复
+
+收到 0.5.0 安装后聊天记录区域空白、输入栏出现双层边框的反馈后，撤回该版本新增的整页样式适配。
+聊天页相关源码恢复到 `9d47ef3`（0.4.2）的实现：保留原来的壁纸、文字气泡和时间功能。
+移除新增的消息行高代理挂钩、主动 `reloadData`、输入框边框覆盖，以及无壁纸时额外执行的背景处理。
+截图无法确定是哪一条路径导致消息显示异常，因此先整体撤回这些新增路径。
+本次恢复显示逻辑，不改变微信消息存储。GitHub 的编译和产物校验不能代替真机验收。
+后续 Telegram 整页样式需在原生消息显示正常的基础上逐项验证。
+
+所有编译及产物检查仅在 GitHub Actions 运行，生产服务器不运行应用、编译或测试。
 
 ## 功能
 
@@ -16,7 +27,7 @@
   - 「动态效果」开关：`UIInterpolatingMotionEffect`（±32pt + 外扩 44pt 防露边）
   - 「应用于所有聊天」
   - 分享当前壁纸
-  - 预览内使用相同的 Telegram 气泡轮廓、配色与时间样式
+  - 预览内带微信风格示例气泡与时间（对应参考图二）
 - 应用到聊天：普通会话（`BaseMsgContentViewController`）与公众号会话（`BrandSessionViewController`）背景被替换/覆盖，支持自动刷新
 - 备用入口：微信内 **三指长按 1 秒** 打开聊天壁纸
 - 诊断日志：壁纸页「编辑 → 诊断日志」，可直接分享
@@ -25,28 +36,7 @@
 
 - 参考图一里那 9 张 Telegram 官方预设壁纸（服务端资源，仓库中不存在）。按需求改为纯色 / 渐变色板。
 - 每个聊天独立壁纸（当前是全局应用；后续可加）
-- Telegram 的消息协议、真实已读回执、在线状态及输入状态；继续使用微信自身的数据与发送流程。
-- 图片、语音、红包、转账、小程序等卡片的 Telegram 重绘；这些消息保留原生内容与操作。
-
-## Telegram 聊天页面（0.5.0）
-
-- 默认启用；壁纸页右上角「编辑 → 关闭 / 开启 Telegram 聊天页面样式」可切换。
-- 浅色导航栏、蓝色文字按钮、圆角输入框；保留原有语音、表情和附件按钮及其操作。
-- 识别到的头像改为圆形，日期标签改为半透明底色；保留头像点击操作。
-- 文字消息使用左白右浅绿气泡及底部尾巴；深色模式使用深蓝配色。
-- 时间使用消息创建时间、本地时区、24 小时制；末行有空间时并排显示，否则在下方留白中显示。
-- 发出消息显示真实发送状态：发送中、失败、成功单勾。微信不提供可验证的个人聊天已读回执，不显示推测的双勾。
-- 关闭整页样式会恢复本模块修改的属性、原生文字气泡和消息行高。
-
-参考项目：[Regram-ios](https://github.com/zwthys-cyber/Regram-ios)，本地对照版本 `c04d1641`。
-主要参考 `ChatMessageBubbleImages.swift`、`ChatMessageDateAndStatusNode.swift` 的轮廓和时间指标。
-本仓库使用 Objective-C / UIKit 适配微信运行时，不直接链接 Telegram 的 Swift / AsyncDisplayKit 消息框架。
-
-适配边界：微信使用私有视图层级，输入栏、头像、日期标签按类名识别；不能保证所有微信版本与子类都匹配。
-当前保留微信的消息左右排列与头像位置，不实现 Telegram 的连续消息合并、资料页标题头像或重绘语音/媒体消息。
-对使用显式行高代理的聊天表格，普通消息行增加 20pt 为时间留白（包括原生媒体卡片行）；日期等小于 40pt 的行不增加。
-自动行高或集合视图尚未适配额外行高，空间不足时隐藏该条消息的时间并记录诊断，避免盖住正文。
-构建和几何检查通过不能代替微信真机注入验证，仍需检查键盘、旋转、长消息、深色模式及开关恢复。
+- 真正的聊天气泡皮肤替换（预览里的气泡只是示意，不改聊天页气泡）
 
 ## 下载
 
@@ -63,15 +53,13 @@
 
 ## 构建
 
-仅在 GitHub Actions（macOS runner）执行布局回归检查、编译、产物验证与打包。生产服务器只做轻量源码与 Git 操作。Actions 自动执行：
+GitHub Actions（macOS runner）自动执行：
 
 ```bash
-bash scripts/test-layout.sh
 bash scripts/build.sh
-bash scripts/verify.sh
 ```
 
-Actions 产物：`build/WXChatWallpaper.dylib`。`codex/**` 功能分支与 `main` 推送均触发构建。
+本地产物：`build/WXChatWallpaper.dylib`。
 
 ## 调试
 
@@ -105,7 +93,4 @@ Sources/
   WXColorPickerViewController.*    设置颜色
   WXWallpaperPreviewViewController.*  图二对应界面
   WXHooks.m                        运行时挂钩与入口
-  WXTelegramChatStyle.*             导航栏、输入框、头像与行高适配
-  WXTelegramBubbleLayout.*          时间排版几何（Actions 回归检查）
-  WXMessageBubbleHook.*             文字气泡替换与时间/状态
 ```
