@@ -26,6 +26,9 @@ static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBub
 static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
+static const void *WXNaturalFrameKey = &WXNaturalFrameKey;
+static const void *WXNaturalImgFrameKey = &WXNaturalImgFrameKey;
+static const void *WXNaturalVMKey = &WXNaturalVMKey;
 
 static void (*WXOriginalSetViewModel)(id, SEL, id) = NULL;
 static void (*WXOriginalCellLayoutSubviews)(id, SEL) = NULL;
@@ -165,17 +168,9 @@ static WXMessageStatus WXMessageStatusFor(id viewModel, id message, BOOL sender)
         }
     } @catch (__unused NSException *exception) {
     }
-    // Real, verifiable read state: WeChat sets m_uiStatus == 3 when the peer
-    // has read the message. Never fabricate read from a reply heuristic.
-    NSInteger status = 0;
-    @try {
-        id value = [message valueForKey:@"m_uiStatus"];
-        status = [value integerValue];
-    } @catch (__unused NSException *exception) {
-    }
-    if (status == 3) {
-        return WXMessageStatusRead;
-    }
+    // WeChat exposes no verified peer-read flag for 1:1 text chats, and
+    // m_uiStatus == 3 is not confirmed to mean "read". Never fake a double
+    // check: a successfully sent message shows a single check.
     return WXMessageStatusSent;
 }
 
@@ -367,16 +362,62 @@ static void WXLogBubbleSkip(id cell, NSString *reason, id viewModel, id cellView
           timestamp);
 }
 
-static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sender, WXTimestampStyle *style) {
+static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sender, id viewModel, WXTimestampStyle *style) {
     if (style == nil) {
         return;
     }
+
+    // Build the full attributed string (time + status) FIRST so the measured
+    // size covers the complete content, not just the time string.
+    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:style.time
+                                                                             attributes:@{ NSFontAttributeName: style.font,
+                                                                                           NSForegroundColorAttributeName: style.color }];
+    if (style.status == WXMessageStatusSent || style.status == WXMessageStatusRead) {
+        UIImage *check = WXCheckmarkImage(style.status == WXMessageStatusRead, style.color, style.font.pointSize);
+        NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
+        attachment.image = check;
+        attachment.bounds = CGRectMake(0.0, 0.0, check.size.width, check.size.height);
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{ NSFontAttributeName: style.font }]];
+        [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
+    } else if (style.status == WXMessageStatusFailed || style.status == WXMessageStatusSending) {
+        NSString *s = (style.status == WXMessageStatusFailed) ? @"!" : @"…";
+        UIColor *sc = (style.status == WXMessageStatusFailed)
+            ? [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0]
+            : [UIColor colorWithWhite:0.55 alpha:1.0];
+        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:s]
+                                                                     attributes:@{ NSFontAttributeName: style.font,
+                                                                                   NSForegroundColorAttributeName: sc }]];
+    }
+    CGRect attrRect = [attr boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
+                                         options:NSStringDrawingUsesLineFragmentOrigin
+                                         context:nil];
+    CGFloat tsWidth = ceil(attrRect.size.width);
+    CGFloat tsHeight = ceil(attrRect.size.height);
 
     // The bubble body is the container holding the background image; using it
     // avoids the chat-tail asymmetry of the bg image itself.
     UIView *bubbleBody = bubbleView.superview ?: bubbleView;
     CGRect bubbleRect = [bubbleBody convertRect:bubbleBody.bounds toView:cellView];
     CGRect bubbleImgRect = [bubbleView convertRect:bubbleView.bounds toView:cellView];
+
+    // Restore the natural (un-widened) frame for this message so repeated
+    // layout passes never accumulate width.
+    id naturalVM = objc_getAssociatedObject(bubbleView, WXNaturalVMKey);
+    NSValue *naturalFrameVal = objc_getAssociatedObject(bubbleView, WXNaturalFrameKey);
+    NSValue *naturalImgVal = objc_getAssociatedObject(bubbleView, WXNaturalImgFrameKey);
+    if (naturalVM != viewModel) {
+        objc_setAssociatedObject(bubbleView, WXNaturalVMKey, viewModel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bubbleView, WXNaturalFrameKey, [NSValue valueWithCGRect:bubbleRect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bubbleView, WXNaturalImgFrameKey, [NSValue valueWithCGRect:bubbleImgRect], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (naturalFrameVal != nil && naturalImgVal != nil) {
+        bubbleRect = [naturalFrameVal CGRectValue];
+        bubbleImgRect = [naturalImgVal CGRectValue];
+        @try {
+            bubbleBody.frame = [cellView convertRect:bubbleRect toView:bubbleBody.superview];
+            bubbleView.frame = [cellView convertRect:bubbleImgRect toView:bubbleView.superview];
+        } @catch (__unused NSException *exception) {
+        }
+    }
 
     UIView *rich = nil;
     if ([cellView respondsToSelector:@selector(getRichTextView)]) {
@@ -402,21 +443,6 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         richRect = bubbleRect;
     }
 
-    NSDictionary *timeAttrs = @{ NSFontAttributeName: style.font };
-    CGFloat timeWidth = ceil([style.time sizeWithAttributes:timeAttrs].width);
-    CGFloat tsHeight = ceil([style.time sizeWithAttributes:timeAttrs].height);
-    CGFloat statusWidth = 0.0;
-    if (style.status != WXMessageStatusNone) {
-        if (style.status == WXMessageStatusSent || style.status == WXMessageStatusRead) {
-            statusWidth = ceil(style.font.pointSize * (style.status == WXMessageStatusRead ? 1.5 : 1.0));
-        } else {
-            NSString *s = (style.status == WXMessageStatusFailed) ? @"!" : @"…";
-            statusWidth = ceil([s sizeWithAttributes:timeAttrs].width);
-        }
-        statusWidth += 3.0;
-    }
-    CGFloat tsWidth = ceil(timeWidth + statusWidth);
-
     // Layout insets (not positional hard-coding).
     CGFloat tsRightPad = 8.0;
     CGFloat tsGap = 5.0;
@@ -429,11 +455,15 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         textWidth = CGRectGetWidth(richRect);
     }
 
-    // Reserve a bottom-right gutter for the timestamp (Telegram-style): widen
-    // the bubble when the last line is short enough to fit the timestamp
-    // inline, otherwise drop the timestamp onto its own line below.
+    // Reserve a bottom-right gutter for the timestamp: widen inline when the
+    // last line has room, otherwise drop the timestamp below the last line.
     CGFloat neededWidth = leftPad + textWidth + tsGap + tsWidth + tsRightPad;
-    CGFloat maxBubbleWidth = CGRectGetWidth(cellView.bounds) - 16.0;
+    // Max bubble width = available message area (cell minus avatar + gap on
+    // both sides and a safe margin), so no bubble can overflow the screen.
+    CGFloat maxBubbleWidth = CGRectGetWidth(cellView.bounds) - 2.0 * (46.0 + 9.0) - 8.0;
+    if (maxBubbleWidth < 120.0) {
+        maxBubbleWidth = 120.0;
+    }
     BOOL fitsInline = neededWidth <= maxBubbleWidth;
 
     CGFloat delta = 0.0;
@@ -441,6 +471,9 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         delta = neededWidth - CGRectGetWidth(bubbleRect);
         if (delta < 0.0) {
             delta = 0.0;
+        }
+        if (CGRectGetWidth(bubbleRect) + delta > maxBubbleWidth) {
+            delta = MAX(0.0, maxBubbleWidth - CGRectGetWidth(bubbleRect));
         }
     }
     if (delta > 0.0) {
@@ -499,28 +532,9 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
         label.lineBreakMode = NSLineBreakByClipping;
         [cellView addSubview:label];
     }
-    NSMutableAttributedString *attr = [[NSMutableAttributedString alloc] initWithString:style.time
-                                                                             attributes:@{ NSFontAttributeName: style.font,
-                                                                                           NSForegroundColorAttributeName: style.color }];
-    if (style.status == WXMessageStatusSent || style.status == WXMessageStatusRead) {
-        UIImage *check = WXCheckmarkImage(style.status == WXMessageStatusRead, style.color, style.font.pointSize);
-        NSTextAttachment *attachment = [[NSTextAttachment alloc] init];
-        attachment.image = check;
-        attachment.bounds = CGRectMake(0.0, -2.0, check.size.width, check.size.height);
-        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:@" " attributes:@{ NSFontAttributeName: style.font }]];
-        [attr appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];
-    } else if (style.status == WXMessageStatusFailed || style.status == WXMessageStatusSending) {
-        NSString *s = (style.status == WXMessageStatusFailed) ? @"!" : @"…";
-        UIColor *sc = (style.status == WXMessageStatusFailed)
-            ? [UIColor colorWithRed:0.88 green:0.24 blue:0.20 alpha:1.0]
-            : [UIColor colorWithWhite:0.55 alpha:1.0];
-        [attr appendAttributedString:[[NSAttributedString alloc] initWithString:[@" " stringByAppendingString:s]
-                                                                     attributes:@{ NSFontAttributeName: style.font,
-                                                                                   NSForegroundColorAttributeName: sc }]];
-    }
     label.attributedText = attr;
     label.hidden = NO;
-    label.frame = CGRectMake(x, y, tsWidth + 4.0, tsHeight);
+    label.frame = CGRectMake(x, y, tsWidth + 6.0, tsHeight + 6.0);
     [cellView bringSubviewToFront:label];
 
     if (WXMessageBubbleDebugLogCount < 8) {
@@ -537,6 +551,15 @@ static void WXApplyTimestampLabel(UIView *cellView, UIView *bubbleView, BOOL sen
 }
 
 #pragma mark - Cell update
+
+static BOOL WXIsTextCellView(UIView *cellView) {
+    static Class textClass = Nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        textClass = NSClassFromString(@"TextMessageCellView");
+    });
+    return textClass != Nil && [cellView isKindOfClass:textClass];
+}
 
 static void WXUpdateTimeLabelForCell(id cell) {
     if (WXMessageBubbleHookDisabled) {
@@ -564,6 +587,14 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
     UIView *cellView = (UIView *)cellViewObject;
+
+    // Only restyle plain text bubbles. Cards (mini program, transfer, red
+    // packet, image, voice, file, link, location, contact, sticker) must keep
+    // WeChat's native size, layout and interaction.
+    if (!WXIsTextCellView(cellView)) {
+        WXRemoveTimeLabel(cellView);
+        return;
+    }
 
     UIView *bubbleView = nil;
     if ([cellView respondsToSelector:@selector(getBgImageView)]) {
@@ -596,7 +627,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
         return;
     }
 
-    WXApplyTimestampLabel(cellView, bubbleView, sender, style);
+    WXApplyTimestampLabel(cellView, bubbleView, sender, viewModel, style);
 }
 
 #pragma mark - Swizzles

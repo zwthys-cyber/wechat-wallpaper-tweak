@@ -12,7 +12,7 @@
 NSNotificationName const WXWallpaperConfigDidChangeNotification = @"WXWallpaperConfigDidChangeNotification";
 
 NSString *WXWallpaperVersion(void) {
-    return @"0.4.1";
+    return @"0.4.2";
 }
 
 NSString *WXWallpaperLogPath(void) {
