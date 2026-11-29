@@ -58,6 +58,7 @@ static void WXCellSetModel(id cell,SEL selector,id model) {
     // Native exceptions retain native semantics; do not hide model failures.
     WXNativeSetModel(cell,selector,model);
     WXCaptureMessageModel(cell,model);
+    [cell setNeedsLayout];
     WXScheduleMessagePresentation(cell);
 }
 static void WXCellLayout(id cell,SEL selector) {

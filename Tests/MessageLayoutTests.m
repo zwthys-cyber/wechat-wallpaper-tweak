@@ -85,6 +85,12 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
     rich.frame=CGRectMake(12,10,contentWidth,richHeight); [body addSubview:rich];
     cell.viewModel=model; WXCaptureMessageModel(cell,model); return cell;
 }
+static void NarrowNativeTail(ChatTableViewCell *cell) {
+    UIView *body=((TextMessageCellView *)cell.cellView).bubble.superview;
+    CGRect frame=body.frame; frame.size.width=140; frame.origin.x=cell.bounds.size.width-64-frame.size.width; body.frame=frame;
+    ((TextMessageCellView *)cell.cellView).bubble.frame=body.bounds;
+    for (UIView *child in body.subviews) { if ([child isKindOfClass:RichTextView.class]) { CGRect text=child.frame; text.size.width=116; child.frame=text; } }
+}
 @interface WXFixtureTableSource : NSObject <UITableViewDataSource,UITableViewDelegate>
 @property (nonatomic,strong) NSArray *models;
 @end
@@ -94,7 +100,9 @@ static ChatTableViewCell *TextCell(CGFloat y,CGFloat width,NSString *text,id mod
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 20; }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     CGFloat height=0;
-    return TextCell(0,table.bounds.size.width,index.row%2?@"看 TA 直播 🤔 👨‍👩‍👧‍👦":@"【直播分享】点击打开 👉 https://v.douyin.com/test/ 或长按复制这条消息，打开抖音",self.models[index.row],&height);
+    ChatTableViewCell *cell=TextCell(0,table.bounds.size.width,index.row%2?@"看 TA 直播 🤔 👨‍👩‍👧‍👦":@"【直播分享】点击打开 👉 https://v.douyin.com/test/ 或长按复制这条消息，打开抖音",self.models[index.row],&height);
+    if (index.row%2) { NarrowNativeTail(cell); }
+    return cell;
 }
 @end
 static void DrainLayout(void) { [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.6]]; }
@@ -148,6 +156,7 @@ void RunMessageLayoutChecks(void) {
     ChatTableViewCell *second=TextCell(y,430,@"第二条抖音分享 https://v.douyin.com/test/ 包含普通文字和 Emoji 🙂",FixtureModel(2,YES),&h); y+=h; [cells addObject:second];
     ChatTableViewCell *secondTail=TextCell(y,430,@"音，看 TA 直播",FixtureModel(2,YES),&h); y+=h; [cells addObject:secondTail];
     ChatTableViewCell *incoming=TextCell(y,430,@"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",FixtureModel(3,NO),&h); y+=h; [cells addObject:incoming];
+    NarrowNativeTail(last); NarrowNativeTail(secondTail);
     for (ChatTableViewCell *cell in cells) { [host addSubview:cell]; }
     RichTextView *nativeRich=FirstRich(first.cellView); NSString *nativeText=nativeRich.attributedText.string;
     NSAttributedString *nativeAttributes=[nativeRich.attributedText copy]; CGRect nativeRichFrame=nativeRich.frame;
@@ -156,10 +165,12 @@ void RunMessageLayoutChecks(void) {
     WXRenderMessageCells(cells,host);
     Require(Find(host,@"wx.message.background").count==3,@"two segmented long messages plus one incoming message own exactly three outlines");
     Require(Find(host,@"wx.message.metadata").count==3,@"one metadata container per entity, not per native fragment");
+    Require(fabs(CGRectGetMinX([FirstRich(first.cellView) convertRect:FirstRich(first.cellView).bounds toView:host])-CGRectGetMinX([FirstRich(last.cellView) convertRect:FirstRich(last.cellView).bounds toView:host]))<0.5,@"narrow continuation aligns to its message paragraph rather than the outgoing edge");
     Require(((TextMessageCellView *)first.cellView).bubble.alpha==0 && ((TextMessageCellView *)last.cellView).bubble.alpha==0,@"both native fragment backgrounds are hidden together");
     Require([nativeRich.attributedText.string isEqual:nativeText] && CGRectEqualToRect(nativeRich.frame,nativeRichFrame),@"message content and native rich view size are unchanged");
     NSRange link=[nativeText rangeOfString:@"https://v.douyin.com/test/"];
     Require([[nativeRich.attributedText attribute:NSLinkAttributeName atIndex:link.location effectiveRange:NULL] isEqual:@"https://v.douyin.com/test/"],@"link target survives themed rendering");
+    Require([nativeRich.tintColor isEqual:[WXMessageTheme themeForOutgoing:YES traits:nativeRich.traitCollection].link],@"native link tint follows the independent message theme");
     [nativeAction sendActionsForControlEvents:UIControlEventTouchUpInside]; Require(probe.count==1,@"native action target survives entity composition");
     CGRect background=Find(host,@"wx.message.background").firstObject.frame;
     for (NSInteger pass=0;pass<25;pass++) { WXRenderMessageCells(cells,host); }
@@ -214,9 +225,12 @@ void RunMessageLayoutChecks(void) {
     UIView *longBody=((TextMessageCellView *)longCell.cellView).bubble.superview;
     CGRect longFrame=longBody.frame; longFrame.size.height=1120; longBody.frame=longFrame;
     RichTextView *block=[[RichTextView alloc] initWithFrame:CGRectMake(12,60,275,1000)]; block.text=[@"超长内容 Emoji 🙂 URL https://v.douyin.com/test/\n" stringByPaddingToLength:1800 withString:@"混合富文本🙂\n" startingAtIndex:0]; block.font=[UIFont systemFontOfSize:14]; block.numberOfLines=0;
-    [longBody addSubview:block]; [longHost addSubview:longCell]; WXRenderMessageCells(@[longCell],longHost);
+    [longBody addSubview:block];
+    UIButton *expand=[[UIButton alloc] initWithFrame:CGRectMake(12,1080,100,28)]; [expand setTitle:@"展开" forState:UIControlStateNormal]; [expand addTarget:probe action:@selector(tap) forControlEvents:UIControlEventTouchUpInside]; [longBody addSubview:expand]; [expand layoutIfNeeded];
+    [longHost addSubview:longCell]; WXRenderMessageCells(@[longCell],longHost);
     Require(Find(longHost,@"wx.message.background").count==1 && Find(longHost,@"wx.message.metadata").count==1,@"thousand-point message with multiple rich blocks has one complete outline");
     Require(CGRectGetMinY(Find(longHost,@"wx.message.metadata").firstObject.frame)>1000,@"footer follows final block instead of first rich view");
+    Require(CGRectGetMinY(Find(longHost,@"wx.message.metadata").firstObject.frame)>CGRectGetMaxY([expand convertRect:expand.bounds toView:longHost]),@"metadata reserves native expand control instead of overlapping its hit area");
     UIView *voiceHost=[[UIView alloc] initWithFrame:CGRectMake(0,0,430,80)];
     ChatTableViewCell *voiceCell=[[ChatTableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil]; voiceCell.frame=voiceHost.bounds; voiceCell.contentView.frame=voiceCell.bounds;
     VoiceMessageCellView *voiceRoot=[[VoiceMessageCellView alloc] initWithFrame:voiceCell.bounds]; voiceCell.cellView=voiceRoot; [voiceCell.contentView addSubview:voiceRoot];
@@ -230,7 +244,18 @@ void RunMessageLayoutChecks(void) {
     VideoMessageCellView *videoRoot=[[VideoMessageCellView alloc] initWithFrame:mediaCell.bounds]; mediaCell.cellView=videoRoot; [mediaRoot removeFromSuperview]; [mediaCell.contentView addSubview:videoRoot]; [videoRoot addSubview:photo];
     WXRenderMessageCells(@[mediaCell],mediaHost);
     Require(Find(mediaHost,@"wx.message.metadata").count==1 && photo.superview==videoRoot,@"video adapter retains media view and singular metadata");
-    [outgoing setValue:@YES forKey:@"isSendSuccess"]; WXRenderMessageCells(cells,host);
+    id statusModel=second.viewModel;
+    [statusModel setValue:@YES forKey:@"isSendSuccess"]; WXRenderMessageCells(cells,host);
+    UIView *statusView=Find(host,@"wx.message.metadata")[2];
+    Require(!CGPathIsEmpty(((CAShapeLayer *)[statusView valueForKey:@"statusLayer"]).path),@"explicit native success draws a vector check");
+    Require(![((UILabel *)[statusView valueForKey:@"timeLabel"]).text containsString:@"✓"],@"status is never an ordinary checkmark text character");
+    [statusModel setValue:@YES forKey:@"isShowSendingView"]; WXRenderMessageCells(cells,host);
+    statusView=Find(host,@"wx.message.metadata")[2];
+    Require(!CGPathIsEmpty(((CAShapeLayer *)[statusView valueForKey:@"statusLayer"]).path),@"native sending flag draws the measured vector clock");
+    [statusModel setValue:@YES forKey:@"isShowSendFailView"]; WXRenderMessageCells(cells,host);
+    statusView=Find(host,@"wx.message.metadata")[2];
+    Require(CGColorEqualToColor(((CAShapeLayer *)[statusView valueForKey:@"statusLayer"]).strokeColor,UIColor.systemRedColor.CGColor),@"native failure flag draws the vector error indicator");
+    [statusModel setValue:@NO forKey:@"isSendSuccess"]; [statusModel setValue:@NO forKey:@"isShowSendingView"]; [statusModel setValue:@NO forKey:@"isShowSendFailView"];
     // Legacy modes cannot enable artificial double checks after migration.
     WXSetMessageBubbleStatusMode(WXMessageBubbleStatusModeDoubleCheck);
     Require(WXMessageBubbleStatusModeValue()==WXMessageBubbleStatusModeReal,@"legacy fake read preference resolves to native state only");

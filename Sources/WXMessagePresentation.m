@@ -181,7 +181,11 @@ static UIView *WXLargestMedia(UIView *view,UIView *best) {
 static CGRect WXInteractionBounds(UIView *view,NSArray *backgrounds,UIView *host) {
     if (!WXVisible(view) || [backgrounds containsObject:view] || WXClass(view,@"RichTextView")) { return CGRectNull; }
     CGRect result=CGRectNull;
-    if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UIImageView.class]) { result=[view convertRect:view.bounds toView:host]; }
+    BOOL visibleControl=[view isKindOfClass:UIControl.class];
+    if ([view isKindOfClass:UIButton.class]) {
+        UIButton *button=(id)view; visibleControl=button.currentImage!=nil || button.currentTitle.length>0;
+    }
+    if (visibleControl || [view isKindOfClass:UIImageView.class]) { result=[view convertRect:view.bounds toView:host]; }
     for (UIView *child in view.subviews) { result=CGRectUnion(result,WXInteractionBounds(child,backgrounds,host)); }
     return result;
 }
@@ -241,6 +245,7 @@ static void WXThemeRich(id cell,UIView *rich,WXMessageTheme *theme) {
     // its complete original runs first and restore those last.
     WXSave(cell,label,@"attributedText");
     WXChange(cell,label,@"textColor",theme.text);
+    WXChange(cell,label,@"tintColor",theme.link);
     if (original.length) {
         NSMutableAttributedString *styled=[original mutableCopy];
         [original enumerateAttributesInRange:NSMakeRange(0,original.length) options:0 usingBlock:^(NSDictionary *attrs,NSRange range,BOOL *stop) {
@@ -270,6 +275,59 @@ static NSInteger WXStatus(WXMessageEntity *entity) {
     // Only an explicit native success flag earns a tick.
     if ([WXGet(model,@"isSendSuccess") boolValue] || [WXGet(model,@"isShowSendSuccessView") boolValue]) { return 2; }
     return 0;
+}
+
+static UIView *WXFirstNativeRich(UIView *view) {
+    if (WXClass(view,@"RichTextView")) { return view; }
+    for (UIView *child in view.subviews) { UIView *rich=WXFirstNativeRich(child); if (rich) { return rich; } }
+    return nil;
+}
+static void WXAlignNativeFragments(WXMessageEntity *entity,UIView *host) {
+    if (!entity.text || entity.cells.count<2) { return; }
+    NSMutableArray *anchors=[NSMutableArray array];
+    CGFloat left=CGFLOAT_MAX,right=-CGFLOAT_MAX; BOOL rtl=NO;
+    for (UITableViewCell *cell in entity.cells) {
+        UIView *root=WXRoot(cell), *bg=WXGet(root,@"getBgImageView");
+        UIView *rich=WXFirstNativeRich(bg.superview);
+        if (!rich) { continue; }
+        CGRect rect=[rich convertRect:rich.bounds toView:host];
+        if (!anchors.count) {
+            rtl=rich.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft;
+            if ([rich isKindOfClass:UILabel.class] && ((UILabel *)rich).textAlignment==NSTextAlignmentRight) { rtl=YES; }
+        }
+        left=MIN(left,CGRectGetMinX(rect)); right=MAX(right,CGRectGetMaxX(rect));
+        [anchors addObject:@{@"cell":cell,@"rich":rich}];
+    }
+    for (NSDictionary *entry in anchors) {
+        UITableViewCell *cell=entry[@"cell"]; UIView *root=WXRoot(cell), *rich=entry[@"rich"];
+        CGRect rect=[rich convertRect:rich.bounds toView:host];
+        CGFloat shift=rtl?right-CGRectGetMaxX(rect):left-CGRectGetMinX(rect);
+        if (fabs(shift)<0.5) { continue; }
+        BOOL safe=YES;
+        for (UIView *view in entity.richViews) {
+            if (![view isDescendantOfView:root]) { continue; }
+            CGRect target=CGRectOffset([view convertRect:view.bounds toView:cell],shift,0);
+            if (CGRectGetMinX(target)<0 || CGRectGetMaxX(target)>cell.bounds.size.width) { safe=NO; break; }
+        }
+        if (!safe) { continue; }
+        // A continuation's native bubble may be much narrower than the first
+        // fragment. Normalize the paragraph column without changing any rich
+        // view width, content, link ranges or its owning cell.
+        for (UIView *container in entity.bodies) {
+            if ([container isDescendantOfView:root]) { CGRect frame=container.frame; frame.origin.x+=shift; WXChange(cell,container,@"frame",[NSValue valueWithCGRect:frame]); }
+        }
+        for (NSUInteger n=0;n<entity.measurements.count;n++) {
+            NSDictionary *old=entity.measurements[n]; if (old[@"cell"]!=cell) { continue; }
+            NSMutableDictionary *measurement=[old mutableCopy];
+            measurement[@"content"]=[NSValue valueWithCGRect:CGRectOffset([old[@"content"] CGRectValue],shift,0)];
+            measurement[@"last"]=[NSValue valueWithCGRect:CGRectOffset([old[@"last"] CGRectValue],shift,0)];
+            entity.measurements[n]=measurement;
+        }
+        if (entity.cells.lastObject==cell) { entity.lastLine=CGRectOffset(entity.lastLine,shift,0); }
+    }
+    CGRect horizontal=CGRectNull;
+    for (UIView *rich in entity.richViews) { horizontal=CGRectUnion(horizontal,[rich convertRect:rich.bounds toView:host]); }
+    if (!CGRectIsNull(horizontal)) { CGRect content=entity.content; content.origin.x=horizontal.origin.x; content.size.width=horizontal.size.width; entity.content=content; }
 }
 
 void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
@@ -337,7 +395,14 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
                 BOOL measured=NO; CGRect line=WXNativeLastLine(view,host,&measured);
                 if (CGRectIsEmpty(last) || CGRectGetMaxY(box)>CGRectGetMaxY(last)+0.5 || (fabs(CGRectGetMaxY(box)-CGRectGetMaxY(last))<0.5 && CGRectGetMaxX(line)>CGRectGetMaxX(last))) { last=line; known=measured; }
             }
-            if (voice) { content=CGRectUnion(content,WXInteractionBounds(body,backgrounds,host)); known=NO; }
+            if (voice || text) {
+                CGRect controls=WXInteractionBounds(body,backgrounds,host);
+                if (!CGRectIsNull(controls)) {
+                    if (CGRectIsNull(content) || CGRectGetMaxY(controls)>CGRectGetMaxY(content)) { known=NO; }
+                    content=CGRectUnion(content,controls);
+                }
+                if (voice) { known=NO; }
+            }
             // Quote containers are part of the same entity envelope, even
             // though WeChat installs them as siblings of the text body.
             for (UIView *view in root.subviews) {
@@ -378,6 +443,7 @@ void WXRenderMessageCells(NSArray<UITableViewCell *> *cells,UIView *host) {
         }
         for (NSUInteger n=0;n<entities.count;n++) {
             WXMessageEntity *e=entities[n];
+            WXAlignNativeFragments(e,host);
             UIView *root=e.roots.firstObject;
             WXMessageTheme *theme=[WXMessageTheme themeForOutgoing:e.outgoing traits:root.traitCollection];
             WXMessageMetadataView *metadata=[WXMessageMetadataView new];
