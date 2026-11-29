@@ -561,13 +561,10 @@ static id WXContentTextStylesHook(id self, SEL _cmd) {
             return original;
         }
         id style = [[styleClass alloc] init];
-        NSAttributedString *content = [[NSAttributedString alloc] initWithString:text
-                                                                     attributes:@{ NSFontAttributeName: font,
-                                                                                   NSForegroundColorAttributeName: color }];
         id<WXTextStyleShim> shim = (id<WXTextStyleShim>)style;
         [shim setRange:range];
         [shim setDisplayRange:range];
-        [shim setNsContent:content];
+        [shim setNsContent:text];
         [shim setOFont:font];
         [shim setOTextColor:color];
         [shim setBNewLine:NO];
