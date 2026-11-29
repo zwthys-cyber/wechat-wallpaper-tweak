@@ -86,7 +86,6 @@ static void WXStyleDateCapsule(UILabel *label) {
     if (!WXTelegramSceneEnabled() || label.superview == nil) {
         return;
     }
-    label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
     CGRect textRect = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
     if (CGRectIsEmpty(textRect)) {
         return;
@@ -115,11 +114,27 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
                                      @"shadow": label.shadowColor ?: [NSNull null],
                                      @"offset": [NSValue valueWithCGSize:label.shadowOffset],
                                      @"attributed": label.attributedText ?: [NSNull null] } mutableCopy];
+    BOOL dateLabel = NO;
+    Class dateClass = NSClassFromString(@"ChatTimeCellView");
+    for (UIView *parent = label.superview; parent != nil; parent = parent.superview) {
+        if (dateClass != Nil && [parent isKindOfClass:dateClass]) {
+            dateLabel = WXTelegramSceneEnabled();
+            break;
+        }
+        if ([parent isKindOfClass:[UITableViewCell class]]) {
+            break;
+        }
+    }
     UIColor *foreground = [UIColor whiteColor];
     UIColor *shadowColor = [UIColor colorWithWhite:0.0 alpha:0.85];
     NSAttributedString *original = label.attributedText;
     if (original.length > 0) {
         NSMutableAttributedString *styled = [original mutableCopy];
+        if (dateLabel) {
+            UIFont *font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+            label.font = font;
+            [styled addAttribute:NSFontAttributeName value:font range:NSMakeRange(0, styled.length)];
+        }
         NSShadow *shadow = [[NSShadow alloc] init];
         shadow.shadowColor = shadowColor;
         shadow.shadowOffset = CGSizeMake(0.0, 1.0);
@@ -135,20 +150,16 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
         state[@"applied"] = [styled copy];
         label.attributedText = styled;
     } else {
+        if (dateLabel) {
+            label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        }
         label.textColor = foreground;
         label.shadowColor = shadowColor;
         label.shadowOffset = CGSizeMake(0.0, 1.0);
     }
     objc_setAssociatedObject(label, WXReadabilityStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    for (UIView *parent = label.superview; parent != nil; parent = parent.superview) {
-        Class dateClass = NSClassFromString(@"ChatTimeCellView");
-        if (dateClass != Nil && [parent isKindOfClass:dateClass]) {
-            WXStyleDateCapsule(label);
-            break;
-        }
-        if ([parent isKindOfClass:[UITableViewCell class]]) {
-            break;
-        }
+    if (dateLabel) {
+        WXStyleDateCapsule(label);
     }
 }
 

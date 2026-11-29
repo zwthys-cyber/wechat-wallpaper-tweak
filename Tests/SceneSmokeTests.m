@@ -121,6 +121,11 @@ static void RunSceneChecks(void) {
     Check(capsule != date && !capsule.userInteractionEnabled && capsule.bounds.size.width < 410, "date capsule follows measured text");
     WXRestoreMessageReadability(dateCell);
     Check(capsule.hidden && [date.textColor isEqual:[UIColor darkGrayColor]], "date appearance restores");
+    NSAttributedString *originalDate = [[NSAttributedString alloc] initWithString:@"2025年2月6日" attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:14], NSForegroundColorAttributeName: [UIColor darkGrayColor]}];
+    date.attributedText = originalDate;
+    WXApplyMessageReadability(dateCell);
+    WXRestoreMessageReadability(dateCell);
+    Check([date.attributedText isEqualToAttributedString:originalDate], "attributed date runs restore exactly");
     NSString *marker = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/scene-checks-passed.txt"];
     [@"scene smoke checks passed" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     NSLog(@"Scene smoke checks passed");
