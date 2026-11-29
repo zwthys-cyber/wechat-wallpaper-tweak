@@ -7,8 +7,8 @@ SDK="$(xcrun --sdk iphonesimulator --show-sdk-path)"
 xcrun --sdk iphonesimulator clang -arch "$(uname -m)" -mios-simulator-version-min=15.0 \
   -isysroot "$SDK" -fobjc-arc -fblocks -I "$ROOT/Sources" \
   -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework CoreImage \
-  "$ROOT/Tests/SceneSmokeTests.m" "$ROOT/Sources/WXCommon.m" \
-  "$ROOT/Sources/WXMessageTypography.m" "$ROOT/Sources/WXTelegramScene.m" "$ROOT/Sources/WXMessageReadability.m" -o "$APP/WXSceneChecks"
+  "$ROOT/Tests/SceneSmokeTests.m" "$ROOT/Tests/MessageLayoutTests.m" "$ROOT/Sources/WXCommon.m" \
+  "$ROOT/Sources/WXMessageLayout.m" "$ROOT/Sources/WXMessageTheme.m" "$ROOT/Sources/WXMessagePresentation.m" "$ROOT/Sources/WXMessageBubbleHook.m" "$ROOT/Sources/WXMessageTypography.m" "$ROOT/Sources/WXTelegramScene.m" "$ROOT/Sources/WXMessageReadability.m" -o "$APP/WXSceneChecks"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -31,3 +31,6 @@ xcrun simctl install "$DEVICE" "$APP"
 xcrun simctl launch --console-pty "$DEVICE" org.wxwallpaper.scenechecks
 DATA="$(xcrun simctl get_app_container "$DEVICE" org.wxwallpaper.scenechecks data)"
 cat "$DATA/Documents/scene-checks-passed.txt"
+
+mkdir -p "$ROOT/build/scene-regressions"
+cp "$DATA/Documents/"message-regression* "$ROOT/build/scene-regressions/"

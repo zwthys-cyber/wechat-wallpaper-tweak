@@ -7,6 +7,7 @@ FOUNDATION_EXPORT NSNotificationName const WXMessageBubbleSettingsDidChangeNotif
 FOUNDATION_EXPORT BOOL WXMessageBubbleInfoEnabled(void);
 FOUNDATION_EXPORT void WXSetMessageBubbleInfoEnabled(BOOL enabled);
 
+// Legacy enum values remain ABI-compatible; all preferences now resolve to Real.
 typedef NS_ENUM(NSInteger, WXMessageBubbleStatusMode) {
     WXMessageBubbleStatusModeReal = 0,
     WXMessageBubbleStatusModeDoubleCheck = 1,

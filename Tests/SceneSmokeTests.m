@@ -6,7 +6,7 @@
 #import "WXMessageBubbleHook.h"
 #import "WXWallpaperConfig.h"
 
-NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMessageBubbleSettingsDidChangeNotification";
+void RunMessageLayoutChecks(void);
 @implementation WXWallpaperConfig
 + (instancetype)sharedConfig { static id config; if (config == nil) config = [self new]; return config; }
 - (BOOL)enabled { return YES; }
@@ -20,11 +20,16 @@ NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMess
 @interface SceneMessage : NSObject
 @property (nonatomic, copy) NSString *m_nsFromUsr;
 @property (nonatomic, copy) NSString *m_nsToUsr;
+@property (nonatomic) unsigned long long m_n64MesSvrID;
+@property (nonatomic) unsigned int m_uiCreateTime;
 @end
 @implementation SceneMessage @end
 @interface SceneModel : NSObject
 @property (nonatomic, strong) SceneMessage *messageWrap;
 @property (nonatomic) BOOL isSender;
+@property (nonatomic) BOOL isSendSuccess;
+@property (nonatomic) BOOL isShowSendingView;
+@property (nonatomic) BOOL isShowSendFailView;
 @end
 @implementation SceneModel @end
 @interface TextMessageCellView : UIView
@@ -176,6 +181,7 @@ static void RunSceneChecks(void) {
     WXRestoreMessageReadability(dateCell);
     Check([date.attributedText isEqualToAttributedString:originalDate], "attributed date runs restore exactly");
     Check([WXBubbleFillColor(YES, YES) isEqual:WXBubbleFillColor(YES, NO)], "outgoing native black text keeps a light fill in dark mode");
+    RunMessageLayoutChecks();
     NSString *marker = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents/scene-checks-passed.txt"];
     [@"scene smoke checks passed" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:NULL];
     NSLog(@"Scene smoke checks passed");
