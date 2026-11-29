@@ -23,7 +23,21 @@ static NSString * const WXMessageBubbleStatusModeKey = @"WXChatWallpaper.bubbleS
 static NSString * const WXMessageBubbleRoundedKey = @"WXChatWallpaper.roundedBubbles";
 static const void *WXOriginalBubbleStateKey = &WXOriginalBubbleStateKey;
 static NSString * const WXTextTimeAttributeName = @"WXChatWallpaperTimeSuffix";
+static const void *WXAppendedTimeInfoKey = &WXAppendedTimeInfoKey;
 static const BOOL WXUseTextTimeLayout = YES;
+
+@protocol WXTextStyleShim <NSObject>
+- (void)setRange:(NSRange)range;
+- (void)setDisplayRange:(NSRange)range;
+- (void)setNsContent:(id)content;
+- (void)setOFont:(id)font;
+- (void)setOTextColor:(id)color;
+- (void)setBNewLine:(BOOL)newLine;
+- (void)setAppendedToEnd:(BOOL)appended;
+- (void)setEndOfContent:(BOOL)end;
+- (void)setBUserInteractionEnabled:(BOOL)enabled;
+- (void)setIsSelectable:(BOOL)selectable;
+@end
 static const NSInteger WXTimeLabelTag = 0x57585454; // 'WXTT'
 static const void *WXViewModelKey = &WXViewModelKey;
 
@@ -456,11 +470,28 @@ static NSString *WXStringWithTime(id viewModel, NSString *original) {
         if ([original hasSuffix:suffix]) {
             return original;
         }
+        UIFont *baseFont = nil;
+        if ([viewModel respondsToSelector:@selector(contentTextFont)]) {
+            baseFont = [viewModel contentTextFont];
+        }
+        if (![baseFont isKindOfClass:[UIFont class]]) {
+            baseFont = [UIFont systemFontOfSize:17.0];
+        }
+        CGFloat timePointSize = MAX(9.0, round(baseFont.pointSize * 0.66));
+        UIFont *timeFont = [baseFont fontWithSize:timePointSize] ?: [UIFont systemFontOfSize:timePointSize];
+        UIColor *timeColor = [UIColor secondaryLabelColor];
         NSString *result = [original stringByAppendingString:suffix];
+        NSDictionary *info = @{
+            @"range": [NSValue valueWithRange:NSMakeRange(original.length, suffix.length)],
+            @"text": suffix,
+            @"font": timeFont,
+            @"color": timeColor,
+        };
+        objc_setAssociatedObject(viewModel, WXAppendedTimeInfoKey, info, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         static NSInteger logCount = 0;
         if (logCount < 6) {
             logCount++;
-            WXLog(@"文本时间(字符串): len=%lu sender=%d time=%@ status=%@", (unsigned long)original.length, sender, time, status);
+            WXLog(@"文本时间(字符串): len=%lu sender=%d time=%@ status=%@ font=%.1f", (unsigned long)original.length, sender, time, status, timePointSize);
         }
         return result;
     } @catch (NSException *exception) {
@@ -508,6 +539,58 @@ static id WXContentTextHook(id self, SEL _cmd) {
 static id WXOriginContentTextHook(id self, SEL _cmd) {
     id original = WXOriginalOriginContentText != NULL ? WXOriginalOriginContentText(self, _cmd) : nil;
     WXLogTextObject(self, original, @"originContentText(log only)");
+    return original;
+}
+
+
+static id (*WXOriginalContentTextStyles)(id, SEL) = NULL;
+
+static id WXContentTextStylesHook(id self, SEL _cmd) {
+    id original = WXOriginalContentTextStyles != NULL ? WXOriginalContentTextStyles(self, _cmd) : nil;
+    NSDictionary *info = objc_getAssociatedObject(self, WXAppendedTimeInfoKey);
+    if (info == nil) {
+        return original;
+    }
+    @try {
+        NSRange range = [info[@"range"] rangeValue];
+        NSString *text = info[@"text"];
+        UIFont *font = info[@"font"];
+        UIColor *color = info[@"color"];
+        Class styleClass = NSClassFromString(@"TextStyle");
+        if (styleClass == Nil || range.length == 0 || text.length == 0) {
+            return original;
+        }
+        id style = [[styleClass alloc] init];
+        NSAttributedString *content = [[NSAttributedString alloc] initWithString:text
+                                                                     attributes:@{ NSFontAttributeName: font,
+                                                                                   NSForegroundColorAttributeName: color }];
+        id<WXTextStyleShim> shim = (id<WXTextStyleShim>)style;
+        [shim setRange:range];
+        [shim setDisplayRange:range];
+        [shim setNsContent:content];
+        [shim setOFont:font];
+        [shim setOTextColor:color];
+        [shim setBNewLine:NO];
+        [shim setAppendedToEnd:YES];
+        [shim setEndOfContent:YES];
+        [shim setBUserInteractionEnabled:NO];
+        [shim setIsSelectable:NO];
+
+        NSMutableArray *array = [original isKindOfClass:[NSArray class]]
+            ? [original mutableCopy]
+            : [NSMutableArray array];
+        [array addObject:style];
+        static NSInteger logCount = 0;
+        if (logCount < 6) {
+            logCount++;
+            WXLog(@"contentTextStyles: original=%@ count=%lu styleRange=%@ font=%.1f",
+                  original != nil ? NSStringFromClass([original class]) : @"nil",
+                  (unsigned long)[array count], NSStringFromRange(range), font.pointSize);
+        }
+        return array;
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"contentTextStyles hook");
+    }
     return original;
 }
 
@@ -911,6 +994,7 @@ void WXInstallMessageBubbleHooks(void) {
         WXSwizzleInstanceMethod(textViewModelClass, @selector(contentText), (IMP)WXContentTextHook, (IMP *)&WXOriginalContentText);
         WXSwizzleInstanceMethod(textViewModelClass, @selector(originContentText), (IMP)WXOriginContentTextHook, (IMP *)&WXOriginalOriginContentText);
         WXSwizzleInstanceMethod(textViewModelClass, @selector(visibleTextContent), (IMP)WXVisibleTextContentHook, (IMP *)&WXOriginalVisibleTextContent);
+        WXSwizzleInstanceMethod(textViewModelClass, @selector(contentTextStyles), (IMP)WXContentTextStylesHook, (IMP *)&WXOriginalContentTextStyles);
     } else {
         WXLog(@"TextMessageViewModel not found");
     }
