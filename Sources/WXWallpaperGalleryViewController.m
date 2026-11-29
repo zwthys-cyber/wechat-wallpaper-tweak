@@ -6,6 +6,7 @@
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
 #import "WXMessageReadability.h"
+#import "WXTelegramScene.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface WXWallpaperGalleryViewController () <PHPickerViewControllerDelegate>
@@ -275,6 +276,12 @@
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
         [weakSelf confirmClear];
+    }]];
+    BOOL scene = WXTelegramSceneEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(scene ? @"关闭 Telegram 消息排列与悬浮输入栏" : @"开启 Telegram 消息排列与悬浮输入栏")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) {
+        WXSetTelegramSceneEnabled(!scene);
     }]];
     BOOL readability = WXMessageReadabilityEnabled();
     [sheet addAction:[UIAlertAction actionWithTitle:(readability ? @"关闭壁纸文字增强" : @"开启壁纸文字增强")

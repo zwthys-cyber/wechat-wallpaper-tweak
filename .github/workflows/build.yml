@@ -24,6 +24,9 @@ jobs:
       - name: Build dylib
         run: bash scripts/build.sh 2>&1 | tee build.log
 
+      - name: Check scene behavior on iOS simulator
+        run: bash scripts/test-scene-simulator.sh
+
       - name: Verify
         run: bash scripts/verify.sh
 

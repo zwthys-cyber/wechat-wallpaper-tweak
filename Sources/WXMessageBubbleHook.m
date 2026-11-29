@@ -1,6 +1,7 @@
 #import "WXMessageBubbleHook.h"
 #import "WXCommon.h"
 #import "WXMessageReadability.h"
+#import "WXTelegramScene.h"
 
 NSNotificationName const WXMessageBubbleSettingsDidChangeNotification = @"WXMessageBubbleSettingsDidChangeNotification";
 
@@ -562,6 +563,25 @@ static BOOL WXIsTextCellView(UIView *cellView) {
     return textClass != Nil && [cellView isKindOfClass:textClass];
 }
 
+static void WXResetNaturalBubbleFrame(id cell) {
+    id cellView = [cell respondsToSelector:@selector(cellView)] ? [cell cellView] : nil;
+    id bubble = [cellView respondsToSelector:@selector(getBgImageView)] ? [cellView getBgImageView] : nil;
+    if (bubble != nil) {
+        objc_setAssociatedObject(bubble, WXNaturalVMKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bubble, WXNaturalFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(bubble, WXNaturalImgFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+static void WXRestoreMessageSceneBeforeNative(id cell) {
+    @try {
+        if (WXRestoreTelegramMessageScene(cell)) {
+            WXResetNaturalBubbleFrame(cell);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"restore Telegram message scene");
+    }
+}
+
 static void WXUpdateTimeLabelForCell(id cell) {
     if (WXMessageBubbleHookDisabled) {
         return;
@@ -634,6 +654,7 @@ static void WXUpdateTimeLabelForCell(id cell) {
 #pragma mark - Swizzles
 
 static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
+    WXRestoreMessageSceneBeforeNative(self);
     @try {
         WXRestoreMessageReadability(self);
     } @catch (NSException *exception) {
@@ -653,6 +674,7 @@ static void WXCellSetViewModel(id self, SEL _cmd, id viewModel) {
 }
 
 static void WXCellLayoutSubviews(id self, SEL _cmd) {
+    WXRestoreMessageSceneBeforeNative(self);
     @try {
         WXRestoreMessageReadability(self);
     } @catch (NSException *exception) {
@@ -664,6 +686,13 @@ static void WXCellLayoutSubviews(id self, SEL _cmd) {
         }
     } @catch (NSException *exception) {
         WXLogException(exception, @"ChatTableViewCell layoutSubviews original");
+    }
+    @try {
+        if (WXApplyTelegramMessageScene(self)) {
+            WXResetNaturalBubbleFrame(self);
+        }
+    } @catch (NSException *exception) {
+        WXLogException(exception, @"apply Telegram message scene");
     }
     @try {
         WXApplyMessageReadability(self);

@@ -2,9 +2,11 @@
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
 #import "WXWallpaperConfig.h"
+#import "WXTelegramScene.h"
 
 static NSString * const WXReadabilityKey = @"WXChatWallpaper.messageReadability";
 static const void *WXReadabilityStateKey = &WXReadabilityStateKey;
+static const void *WXDateBackdropKey = &WXDateBackdropKey;
 
 typedef NS_ENUM(NSInteger, WXReadabilityRole) {
     WXReadabilityRoleNone,
@@ -32,6 +34,8 @@ static UIView *WXReadabilityCellView(id cell) {
 }
 
 static void WXRestoreLabel(UILabel *label) {
+    UIView *dateBackdrop = objc_getAssociatedObject(label, WXDateBackdropKey);
+    dateBackdrop.hidden = YES;
     NSDictionary *state = objc_getAssociatedObject(label, WXReadabilityStateKey);
     if (state == nil) {
         return;
@@ -44,6 +48,7 @@ static void WXRestoreLabel(UILabel *label) {
         label.attributedText = original == [NSNull null] ? nil : original;
     }
     label.textColor = state[@"color"];
+    label.font = state[@"font"];
     id shadow = state[@"shadow"];
     label.shadowColor = shadow == [NSNull null] ? nil : shadow;
     label.shadowOffset = [state[@"offset"] CGSizeValue];
@@ -77,11 +82,36 @@ static BOOL WXIsQuoteView(UIView *view) {
     return NO;
 }
 
+static void WXStyleDateCapsule(UILabel *label) {
+    if (!WXTelegramSceneEnabled() || label.superview == nil) {
+        return;
+    }
+    label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+    CGRect textRect = [label textRectForBounds:label.bounds limitedToNumberOfLines:label.numberOfLines];
+    if (CGRectIsEmpty(textRect)) {
+        return;
+    }
+    UIView *backdrop = objc_getAssociatedObject(label, WXDateBackdropKey);
+    if (backdrop == nil) {
+        backdrop = [[UIView alloc] initWithFrame:CGRectZero];
+        backdrop.userInteractionEnabled = NO;
+        backdrop.accessibilityElementsHidden = YES;
+        objc_setAssociatedObject(label, WXDateBackdropKey, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    backdrop.frame = CGRectInset([label convertRect:textRect toView:label.superview], -8.0, -4.0);
+    backdrop.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.55];
+    backdrop.layer.cornerRadius = backdrop.bounds.size.height * 0.5;
+    backdrop.hidden = NO;
+    if (backdrop.superview != label.superview) {
+        [label.superview insertSubview:backdrop belowSubview:label];
+    }
+}
+
 static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
     if (label.hidden || label.alpha < 0.01 || label.text.length == 0) {
         return;
     }
-    NSMutableDictionary *state = [@{ @"color": label.textColor ?: [UIColor blackColor],
+    NSMutableDictionary *state = [@{ @"font": label.font, @"color": label.textColor ?: [UIColor blackColor],
                                      @"shadow": label.shadowColor ?: [NSNull null],
                                      @"offset": [NSValue valueWithCGSize:label.shadowOffset],
                                      @"attributed": label.attributedText ?: [NSNull null] } mutableCopy];
@@ -110,6 +140,16 @@ static void WXStyleReadableLabel(UILabel *label, WXReadabilityRole role) {
         label.shadowOffset = CGSizeMake(0.0, 1.0);
     }
     objc_setAssociatedObject(label, WXReadabilityStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *parent = label.superview; parent != nil; parent = parent.superview) {
+        Class dateClass = NSClassFromString(@"ChatTimeCellView");
+        if (dateClass != Nil && [parent isKindOfClass:dateClass]) {
+            WXStyleDateCapsule(label);
+            break;
+        }
+        if ([parent isKindOfClass:[UITableViewCell class]]) {
+            break;
+        }
+    }
 }
 
 static NSUInteger WXVisitReadability(UIView *view, UIView *root, WXReadabilityRole inheritedRole, BOOL enabled, NSUInteger depth) {
