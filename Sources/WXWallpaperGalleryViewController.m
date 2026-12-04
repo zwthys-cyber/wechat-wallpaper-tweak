@@ -1,3 +1,5 @@
+#import "WXMessageTheme.h"
+#import "WXMessageTypography.h"
 #import "WXWallpaperGalleryViewController.h"
 #import "WXColorPickerViewController.h"
 #import "WXWallpaperPreviewViewController.h"
@@ -5,6 +7,8 @@
 #import "WXWallpaperItem.h"
 #import "WXCommon.h"
 #import "WXMessageBubbleHook.h"
+#import "WXMessageReadability.h"
+#import "WXTelegramScene.h"
 #import <PhotosUI/PhotosUI.h>
 
 @interface WXWallpaperGalleryViewController () <PHPickerViewControllerDelegate>
@@ -265,9 +269,44 @@
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (void)showMessageFontMenu {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"消息字号" message:@"14 pt 为默认小字号。修改后重新进入聊天生效。" preferredStyle:UIAlertControllerStyleActionSheet];
+    for (NSNumber *size in @[@14, @15, @16, @17, @0]) {
+        NSString *title = size.doubleValue == 0 ? @"跟随微信" : [NSString stringWithFormat:@"%@ pt%@", size, size.intValue == 14 ? @"（默认）" : @""];
+        [sheet addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            WXSetMessageFontSize(size.doubleValue);
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.barButtonItem = self.navigationItem.rightBarButtonItem;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)showMessageThemeMenu {
+    BOOL dark=self.traitCollection.userInterfaceStyle==UIUserInterfaceStyleDark;
+    UIAlertController *menu=[UIAlertController alertControllerWithTitle:(dark?@"深色消息配色":@"浅色消息配色") message:@"两种外观的配色分别保存。" preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *roles=@[@"outgoing",@"incoming",@"text",@"link",@"metadata"];
+    NSArray *titles=@[@"发送气泡",@"接收气泡",@"正文",@"链接",@"时间与状态"];
+    __weak typeof(self) weakSelf=self;
+    for (NSUInteger index=0;index<roles.count;index++) {
+        NSString *role=roles[index], *title=titles[index];
+        [menu addAction:[UIAlertAction actionWithTitle:title style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIAlertController *edit=[UIAlertController alertControllerWithTitle:title message:@"输入颜色，例如 #E3FFC8" preferredStyle:UIAlertControllerStyleAlert];
+            [edit addTextFieldWithConfigurationHandler:^(UITextField *field) { field.placeholder=@"#RRGGBB"; field.autocapitalizationType=UITextAutocapitalizationTypeAllCharacters; }];
+            [edit addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            [edit addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *save) { WXSetMessageThemeColor(edit.textFields.firstObject.text ?: @"",role,dark); }]];
+            [weakSelf presentViewController:edit animated:YES completion:nil];
+        }]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:@"恢复当前外观默认配色" style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) { WXResetMessageTheme(dark); }]];
+    [menu addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.barButtonItem=self.navigationItem.rightBarButtonItem;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+
 - (void)showEditMenu {
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:nil
-                                                                  message:@"单勾 = 你发出后对方还没回复；双勾 = 之后有对方的消息（本地判断）。微信个人号不提供真实已读回执。"
+                                                                  message:@"状态图标仅使用微信可获得的发送中、失败或发送成功状态；不推断已读。"
                                                            preferredStyle:UIAlertControllerStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     [sheet addAction:[UIAlertAction actionWithTitle:@"清除当前壁纸"
@@ -275,30 +314,32 @@
                                             handler:^(UIAlertAction *action) {
         [weakSelf confirmClear];
     }]];
+    BOOL scene = WXTelegramSceneEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(scene ? @"关闭 Telegram 消息排列与悬浮输入栏" : @"开启 Telegram 消息排列与悬浮输入栏")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) {
+        WXSetTelegramSceneEnabled(!scene);
+    }]];
+    CGFloat messageSize = WXMessageFontSize();
+    NSString *sizeTitle = messageSize == 0 ? @"消息字号：跟随微信" : [NSString stringWithFormat:@"消息字号：%.0f pt", messageSize];
+    [sheet addAction:[UIAlertAction actionWithTitle:sizeTitle style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [weakSelf showMessageFontMenu];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"消息配色" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) { [weakSelf showMessageThemeMenu]; }]];
+    BOOL readability = WXMessageReadabilityEnabled();
+    [sheet addAction:[UIAlertAction actionWithTitle:(readability ? @"关闭壁纸文字增强" : @"开启壁纸文字增强")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(__unused UIAlertAction *action) {
+        WXSetMessageReadabilityEnabled(!readability);
+    }]];
     BOOL infoEnabled = WXMessageBubbleInfoEnabled();
     [sheet addAction:[UIAlertAction actionWithTitle:(infoEnabled ? @"关闭气泡内时间/状态" : @"开启气泡内时间/状态")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
         WXSetMessageBubbleInfoEnabled(!infoEnabled);
     }]];
-    if (infoEnabled) {
-        WXMessageBubbleStatusMode mode = WXMessageBubbleStatusModeValue();
-        NSString *modeName = @"按对方回复（单/双勾）";
-        if (mode == WXMessageBubbleStatusModeDoubleCheck) {
-            modeName = @"始终双勾 ✓✓";
-        } else if (mode == WXMessageBubbleStatusModeSingleCheck) {
-            modeName = @"始终单勾 ✓";
-        } else if (mode == WXMessageBubbleStatusModeReal) {
-            modeName = @"真实发送状态";
-        }
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"状态标识：%@（点击切换）", modeName]
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *action) {
-            WXSetMessageBubbleStatusMode((WXMessageBubbleStatusMode)((mode + 1) % 4));
-        }]];
-    }
     BOOL roundedBubbles = WXMessageBubbleRoundedBubblesEnabled();
-    [sheet addAction:[UIAlertAction actionWithTitle:(roundedBubbles ? @"关闭圆角气泡（恢复微信原生）" : @"开启圆角气泡（WeChat White）")
+    [sheet addAction:[UIAlertAction actionWithTitle:(roundedBubbles ? @"关闭圆角气泡（恢复微信原生）" : @"开启 Telegram 矢量气泡")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *action) {
         WXSetMessageBubbleRoundedBubblesEnabled(!roundedBubbles);

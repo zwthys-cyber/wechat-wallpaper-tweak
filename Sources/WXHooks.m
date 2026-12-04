@@ -3,6 +3,7 @@
 #import "WXWallpaperViews.h"
 #import "WXWallpaperGalleryViewController.h"
 #import "WXMessageBubbleHook.h"
+#import "WXTelegramScene.h"
 
 static const NSInteger WXWallpaperBackgroundTag = 0x57585742; // 'WXWB'
 static const NSInteger WXSettingsButtonTag = 0x57585753;      // 'WXWS'
@@ -228,6 +229,7 @@ static void WXApplyChatBackground(UIViewController *controller) {
         return;
     }
     [WXTrackedChatControllers() addObject:controller];
+    WXApplyTelegramInputScene(controller);
     WXWallpaperConfig *config = [WXWallpaperConfig sharedConfig];
     WXWallpaperBackgroundView *backgroundView = (WXWallpaperBackgroundView *)[controller.view viewWithTag:WXWallpaperBackgroundTag];
 
@@ -545,6 +547,15 @@ static void WXInstallHooks(void) {
                                                            queue:[NSOperationQueue mainQueue]
                                                       usingBlock:^(NSNotification *note) {
             WXWallpaperConfigDidChange(note);
+        }];
+    });
+
+    static dispatch_once_t sceneObserver;
+    dispatch_once(&sceneObserver, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:WXMessageBubbleSettingsDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(__unused NSNotification *note) {
+            for (UIViewController *controller in WXTrackedChatControllers().allObjects) {
+                WXApplyTelegramInputScene(controller);
+            }
         }];
     });
 

@@ -2,8 +2,12 @@ name: build
 
 on:
   push:
-    branches: [main]
+    branches: [main, "codex/**"]
   workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -22,7 +26,12 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Build dylib
-        run: bash scripts/build.sh 2>&1 | tee build.log
+        run: |
+          set -o pipefail
+          bash scripts/build.sh 2>&1 | tee build.log
+
+      - name: Check scene behavior on iOS simulator
+        run: bash scripts/test-scene-simulator.sh
 
       - name: Verify
         run: bash scripts/verify.sh
@@ -35,6 +44,14 @@ jobs:
             build/WXChatWallpaper.dylib
             build/INJECT.txt
           if-no-files-found: error
+
+      - name: Upload layout regressions
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: layout-regressions
+          path: build/scene-regressions
+          if-no-files-found: ignore
 
       - name: Upload build log
         if: always()
